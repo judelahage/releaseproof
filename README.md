@@ -80,7 +80,8 @@ fallback (`--no-rekor` skips the lookup).
 Options: `--repo <url>` (the repository you expect; with `--commit <sha>` it is the source
 to rebuild from when there is no provenance), `--registry <url>` to select the registry
 (default `https://registry.npmjs.org/`), `--token <token>` to provide a registry token
-(default `NPM_TOKEN`, `NODE_AUTH_TOKEN` or `.npmrc`), `--node <major>` / `--image <image>` /
+(default: the `.npmrc` line for the registry's host; `NPM_TOKEN` and `NODE_AUTH_TOKEN` are
+only sent to `registry.npmjs.org`), `--node <major>` / `--image <image>` /
 `--build-command <cmd>` to override the build plan, `--memory <size>` for the container
 memory limit (default `4g`; big TypeScript builds may need more), `--json` for the full report on
 stdout (or `--format json`; `--format markdown` prints the Action's Markdown report instead,

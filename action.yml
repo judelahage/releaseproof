@@ -28,7 +28,7 @@ inputs:
     required: false
     default: ${{ github.sha }}
   registry:
-    description: Registry base URL.
+    description: Registry base URL. NPM_TOKEN and NODE_AUTH_TOKEN are only sent to https://registry.npmjs.org/; another registry gets its token from the .npmrc line for its host, which actions/setup-node writes when given registry-url.
     required: false
     default: https://registry.npmjs.org/
   node:

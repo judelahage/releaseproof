@@ -1,4 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { sigstoreAttestations } from "../../test/fixtures.js";
 import { ToolError } from "../errors.js";
 import { SLSA_PROVENANCE_V1 } from "../provenance/predicate.js";
@@ -231,6 +234,164 @@ describe("fetchPublished", () => {
     await expect(
       fetchPublished("sigstore@5.0.0", { fetch, env: {}, npmrcPaths: [] }),
     ).rejects.toThrow(ToolError);
+  });
+});
+
+describe("fetchPublished with a token in the environment (issue #81)", () => {
+  const OTHER = "https://npm.example.com/npm/";
+  const env = { NPM_TOKEN: "npm-publish-token", NODE_AUTH_TOKEN: "setup-node-token" };
+  const dir = mkdtempSync(path.join(tmpdir(), "releaseproof-npmrc-"));
+  const npmrc = path.join(dir, ".npmrc");
+  writeFileSync(npmrc, `//npm.example.com/npm/:_authToken=\${PRIVATE_TOKEN}\n`);
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  const otherRoutes = () => {
+    const manifest = manifestFor();
+    const dist = manifest.dist as { tarball: string; attestations: { url: string } };
+    dist.tarball = `${OTHER}sigstore/-/sigstore-5.0.0.tgz`;
+    dist.attestations.url = `${OTHER}-/npm/v1/attestations/sigstore@5.0.0`;
+    return routesFor(manifest, { registry: OTHER });
+  };
+
+  it("sends NPM_TOKEN, or else NODE_AUTH_TOKEN, to the public registry", async () => {
+    const first = registryFetch(routesFor(manifestFor()));
+    await fetchPublished("sigstore@5.0.0", { fetch: first.fetch, env, npmrcPaths: [] });
+    expect(first.calls.map((call) => call.headers.authorization)).toEqual(
+      Array(3).fill("Bearer npm-publish-token"),
+    );
+
+    const second = registryFetch(routesFor(manifestFor()));
+    await fetchPublished("sigstore@5.0.0", {
+      fetch: second.fetch,
+      registry: "https://registry.npmjs.org",
+      env: { NODE_AUTH_TOKEN: "setup-node-token" },
+      npmrcPaths: [],
+    });
+    expect(second.calls.map((call) => call.headers.authorization)).toEqual(
+      Array(3).fill("Bearer setup-node-token"),
+    );
+  });
+
+  it("sends neither to another registry: not with the document, the tarball or the attestations", async () => {
+    const { fetch, calls } = registryFetch(otherRoutes());
+    const artifact = await fetchPublished("sigstore@5.0.0", {
+      fetch,
+      registry: OTHER,
+      env,
+      npmrcPaths: [],
+    });
+    expect(artifact.origin).toEqual({ kind: "published", registry: OTHER });
+    expect(calls).toHaveLength(3);
+    for (const call of calls) {
+      expect(new URL(call.url).host).toBe("npm.example.com");
+      expect(call.headers).not.toHaveProperty("authorization");
+      expect(JSON.stringify(call)).not.toContain("npm-publish-token");
+      expect(JSON.stringify(call)).not.toContain("setup-node-token");
+    }
+  });
+
+  it("sends another registry the token of its own .npmrc line, and of --token", async () => {
+    const fromNpmrc = registryFetch(otherRoutes());
+    await fetchPublished("sigstore@5.0.0", {
+      fetch: fromNpmrc.fetch,
+      registry: OTHER,
+      env: { ...env, PRIVATE_TOKEN: "private-token" },
+      npmrcPaths: [npmrc],
+    });
+    expect(fromNpmrc.calls.map((call) => call.headers.authorization)).toEqual(
+      Array(3).fill("Bearer private-token"),
+    );
+
+    const explicit = registryFetch(otherRoutes());
+    await fetchPublished("sigstore@5.0.0", {
+      fetch: explicit.fetch,
+      registry: OTHER,
+      token: "flag-token",
+      env,
+      npmrcPaths: [npmrc],
+    });
+    expect(explicit.calls.map((call) => call.headers.authorization)).toEqual(
+      Array(3).fill("Bearer flag-token"),
+    );
+  });
+
+  it.each([401, 403])(
+    "says that the token was held back when another registry answers %i",
+    async (status) => {
+      const { fetch } = registryFetch({ [`${OTHER}sigstore/5.0.0`]: json("", status) });
+      const error = await fetchPublished("sigstore@5.0.0", {
+        fetch,
+        registry: OTHER,
+        env,
+        npmrcPaths: [],
+      }).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(ToolError);
+      const message = (error as Error).message;
+      expect(message).toBe(
+        `Registry returned HTTP ${status} for /sigstore/5.0.0 (NPM_TOKEN is set but was not sent: environment tokens only go to https://registry.npmjs.org/. If the token is meant for this registry, pass --token or add //npm.example.com/npm/:_authToken=\${NPM_TOKEN} to .npmrc)`,
+      );
+      expect(message).not.toContain("npm-publish-token");
+    },
+  );
+
+  it("says so too when another registry hides the package behind a 404", async () => {
+    const { fetch } = registryFetch({ [`${OTHER}sigstore/5.0.0`]: json("", 404) });
+    const error = await fetchPublished("sigstore@5.0.0", {
+      fetch,
+      registry: OTHER,
+      env: { NODE_AUTH_TOKEN: "setup-node-token" },
+      npmrcPaths: [],
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ToolError);
+    const message = (error as Error).message;
+    expect(message).toMatch(
+      /^sigstore@5\.0\.0 was not found on https:\/\/npm\.example\.com\/npm\/\. /,
+    );
+    expect(message).toContain(
+      `checked with --stage <id>. NODE_AUTH_TOKEN is set but was not sent: environment tokens only go to https://registry.npmjs.org/. If the token is meant for this registry, pass --token or add //npm.example.com/npm/:_authToken=\${NODE_AUTH_TOKEN} to .npmrc.`,
+    );
+    expect(message).not.toContain("setup-node-token");
+  });
+
+  it("keeps the plain messages when no token was held back", async () => {
+    const notFound = { [`${OTHER}sigstore/5.0.0`]: json("", 404) };
+    const forbidden = { [`${OTHER}sigstore/5.0.0`]: json("", 403) };
+    // Nothing in the environment.
+    await expect(
+      fetchPublished("sigstore@5.0.0", {
+        fetch: registryFetch(notFound).fetch,
+        registry: OTHER,
+        env: {},
+        npmrcPaths: [],
+      }),
+    ).rejects.toThrow(/checked with --stage <id>\.$/);
+    await expect(
+      fetchPublished("sigstore@5.0.0", {
+        fetch: registryFetch(forbidden).fetch,
+        registry: OTHER,
+        env: {},
+        npmrcPaths: [],
+      }),
+    ).rejects.toThrow(
+      /HTTP 403 for \/sigstore\/5\.0\.0 \(check your npm token and its permissions\)$/,
+    );
+    // A token was sent, from .npmrc: the registry refused that one.
+    await expect(
+      fetchPublished("sigstore@5.0.0", {
+        fetch: registryFetch(forbidden).fetch,
+        registry: OTHER,
+        env: { ...env, PRIVATE_TOKEN: "private-token" },
+        npmrcPaths: [npmrc],
+      }),
+    ).rejects.toThrow(/\(check your npm token and its permissions\)$/);
+    // The public registry got the environment token.
+    await expect(
+      fetchPublished("sigstore@5.0.0", {
+        fetch: registryFetch({ [`${REGISTRY}sigstore/5.0.0`]: json("", 404) }).fetch,
+        env,
+        npmrcPaths: [],
+      }),
+    ).rejects.toThrow(/checked with --stage <id>\.$/);
   });
 });
 

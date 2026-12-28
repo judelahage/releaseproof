@@ -19,7 +19,10 @@ export function createProgram(): Command {
       "check a staged version by its stage id instead (needs a registry token)",
     )
     .option("--registry <url>", "registry base URL (default: https://registry.npmjs.org/)")
-    .option("--token <token>", "registry token (default: NPM_TOKEN, NODE_AUTH_TOKEN or .npmrc)")
+    .option(
+      "--token <token>",
+      "registry token (default: .npmrc; NPM_TOKEN or NODE_AUTH_TOKEN for registry.npmjs.org only)",
+    )
     .option(
       "--repo <url>",
       "repository you expect; with --commit, the source to rebuild from when there is no provenance",

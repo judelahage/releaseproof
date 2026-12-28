@@ -142,7 +142,7 @@ export async function runCheckCommand(
   if (options.token !== undefined && !options.quiet) {
     // Never echo the token itself.
     io.stderr(
-      "warning: --token is visible in shell history and process lists; prefer NPM_TOKEN or npm login\n",
+      "warning: --token is visible in shell history and process lists; prefer npm login (.npmrc), or NPM_TOKEN for registry.npmjs.org\n",
     );
   }
   try {

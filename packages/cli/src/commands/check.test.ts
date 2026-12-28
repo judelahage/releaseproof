@@ -284,7 +284,7 @@ describe("runCheckCommand with --memory", () => {
 
 describe("runCheckCommand with --token", () => {
   const warning =
-    "warning: --token is visible in shell history and process lists; prefer NPM_TOKEN or npm login\n";
+    "warning: --token is visible in shell history and process lists; prefer npm login (.npmrc), or NPM_TOKEN for registry.npmjs.org\n";
 
   it("warns on stderr without printing the token, and still passes it on", async () => {
     const runCheck = vi.fn(async (_options: CheckOptions) => fakeReport(0));

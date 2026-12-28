@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { normalizeRegistry } from "./client.js";
+import { DEFAULT_REGISTRY, normalizeRegistry } from "./client.js";
+
+/** Environment variables a token is read from, in this order. */
+const ENV_TOKEN_NAMES = ["NPM_TOKEN", "NODE_AUTH_TOKEN"] as const;
 
 /** The key npm uses for per-registry config, e.g. `//registry.npmjs.org/`. */
 export function registryKey(registry: string | undefined): string {
@@ -85,8 +88,40 @@ function readFileOrUndefined(file: string): string | undefined {
 }
 
 /**
- * Resolves the registry token in this order: explicit value, `NPM_TOKEN`, `NODE_AUTH_TOKEN`
- * (what actions/setup-node writes), then `.npmrc` files. Returns undefined when there is none.
+ * Whether tokens from the environment go to this registry. `NPM_TOKEN` and `NODE_AUTH_TOKEN`
+ * name no registry, so they are taken for tokens of the public npm registry and are sent
+ * nowhere else: the publish token of a CI job must not reach whatever `--registry` names
+ * (issue #81).
+ */
+function takesEnvTokens(registry: string | undefined): boolean {
+  return normalizeRegistry(registry) === DEFAULT_REGISTRY;
+}
+
+/**
+ * What to tell a user whose environment token was not sent to this registry: where such
+ * tokens do go, and the two ways to give this registry one. It asks whether the token is
+ * meant for this registry, so that nobody adds an npm publish token to a mirror's .npmrc line
+ * just to make an error go away. Names the variable, never its value. Undefined when the
+ * registry takes environment tokens or none is set.
+ */
+export function withheldTokenHint(
+  registry: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  if (takesEnvTokens(registry)) {
+    return undefined;
+  }
+  const name = ENV_TOKEN_NAMES.find((candidate) => env[candidate]);
+  if (!name) {
+    return undefined;
+  }
+  return `${name} is set but was not sent: environment tokens only go to ${DEFAULT_REGISTRY}. If the token is meant for this registry, pass --token or add ${registryKey(registry)}:_authToken=\${${name}} to .npmrc`;
+}
+
+/**
+ * Resolves the registry token in this order: the explicit value; for the public npm registry
+ * only, `NPM_TOKEN` then `NODE_AUTH_TOKEN`; then the `.npmrc` line for the registry's host
+ * (what `npm login` and actions/setup-node write). Returns undefined when there is none.
  */
 export function resolveToken(
   registry: string | undefined,
@@ -96,11 +131,13 @@ export function resolveToken(
     return options.explicit;
   }
   const env = options.env ?? process.env;
-  if (env.NPM_TOKEN) {
-    return env.NPM_TOKEN;
-  }
-  if (env.NODE_AUTH_TOKEN) {
-    return env.NODE_AUTH_TOKEN;
+  if (takesEnvTokens(registry)) {
+    for (const name of ENV_TOKEN_NAMES) {
+      const token = env[name];
+      if (token) {
+        return token;
+      }
+    }
   }
   const read = options.readFile ?? readFileOrUndefined;
   for (const file of options.npmrcPaths ?? defaultNpmrcPaths(env)) {

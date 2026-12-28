@@ -1,6 +1,7 @@
 import { ToolError } from "../errors.js";
-import { resolveToken } from "../registry/auth.js";
+import { registryKey, resolveToken } from "../registry/auth.js";
 import {
+  DEFAULT_REGISTRY,
   normalizeRegistry,
   type RegistryOptions,
   registryBytes,
@@ -58,7 +59,9 @@ export async function fetchStaged(
   });
   if (!token) {
     throw new ToolError(
-      "Staged packages need an npm token. Set NPM_TOKEN, pass --token, or log in with npm so .npmrc has one.",
+      registry === DEFAULT_REGISTRY
+        ? "Staged packages need an npm token. Set NPM_TOKEN, pass --token, or log in with npm so .npmrc has one."
+        : `Staged packages need a registry token. Pass --token or add ${registryKey(registry)}:_authToken=<token> to .npmrc; NPM_TOKEN and NODE_AUTH_TOKEN only go to ${DEFAULT_REGISTRY}.`,
     );
   }
   const requestOptions: RegistryOptions = { ...options, registry, token };

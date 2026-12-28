@@ -1,5 +1,5 @@
 import { ToolError } from "../errors.js";
-import { resolveToken } from "../registry/auth.js";
+import { resolveToken, withheldTokenHint } from "../registry/auth.js";
 import {
   normalizeRegistry,
   type RegistryOptions,
@@ -118,13 +118,18 @@ export async function fetchPublished(
     env: options.env,
     npmrcPaths: options.npmrcPaths,
   });
-  const requestOptions: RegistryOptions = { ...options, registry, token };
+  // A registry that needs a token answers 401, 403 or 404 without one. When the environment
+  // holds a token that this registry does not get, the error says so.
+  const authHint = token ? undefined : withheldTokenHint(registry, options.env);
+  const requestOptions: RegistryOptions = { ...options, registry, token, authHint };
   const specString = `${spec.name}@${spec.version}`;
 
   const manifest = await registryJson<unknown>(versionPath(spec), requestOptions);
   if (manifest === null) {
     throw new ToolError(
-      `${specString} was not found on ${registry}. If it was just published, retry in a minute or run the check after the publish job (needs: publish). A staged version that is not approved yet is checked with --stage <id>.`,
+      `${specString} was not found on ${registry}. If it was just published, retry in a minute or run the check after the publish job (needs: publish). A staged version that is not approved yet is checked with --stage <id>.${
+        authHint ? ` ${authHint}.` : ""
+      }`,
     );
   }
   if (!isRecord(manifest) || manifest.name !== spec.name || manifest.version !== spec.version) {

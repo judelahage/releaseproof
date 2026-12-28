@@ -56,6 +56,52 @@ describe("fetchStaged", () => {
     ).rejects.toThrow(/need an npm token/);
   });
 
+  it("uses NPM_TOKEN, or else NODE_AUTH_TOKEN, for the public registry", async () => {
+    for (const [env, token] of [
+      [{ NPM_TOKEN: "a", NODE_AUTH_TOKEN: "b" }, "a"],
+      [{ NODE_AUTH_TOKEN: "b" }, "b"],
+    ] as const) {
+      const fetch = fakeFetch(itemFor());
+      await fetchStaged(STAGE_ID, { fetch, env, npmrcPaths: [] });
+      const calls = vi.mocked(fetch).mock.calls;
+      expect(calls).toHaveLength(2);
+      for (const [url, init] of calls) {
+        expect(new URL(String(url)).origin).toBe("https://registry.npmjs.org");
+        expect(init?.headers).toMatchObject({ authorization: `Bearer ${token}` });
+      }
+    }
+  });
+
+  it("does not send a token from the environment to another registry (issue #81)", async () => {
+    const fetch = fakeFetch(itemFor());
+    const error = await fetchStaged(STAGE_ID, {
+      fetch,
+      registry: "https://npm.example.com/npm",
+      env: { NPM_TOKEN: "npm-publish-token", NODE_AUTH_TOKEN: "setup-node-token" },
+      npmrcPaths: [],
+    }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ToolError);
+    expect((error as Error).message).toBe(
+      "Staged packages need a registry token. Pass --token or add //npm.example.com/npm/:_authToken=<token> to .npmrc; NPM_TOKEN and NODE_AUTH_TOKEN only go to https://registry.npmjs.org/.",
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("sends another registry an explicit token", async () => {
+    const fetch = fakeFetch(itemFor());
+    await fetchStaged(STAGE_ID, {
+      fetch,
+      registry: "https://npm.example.com/npm",
+      token: "flag-token",
+      env: { NPM_TOKEN: "npm-publish-token" },
+      npmrcPaths: [],
+    });
+    for (const [url, init] of vi.mocked(fetch).mock.calls) {
+      expect(String(url).startsWith("https://npm.example.com/npm/-/stage/")).toBe(true);
+      expect(init?.headers).toMatchObject({ authorization: "Bearer flag-token" });
+    }
+  });
+
   it("downloads the tarball and reports the staged item", async () => {
     const artifact = await fetchStaged(STAGE_ID.toUpperCase(), {
       token: "tok",

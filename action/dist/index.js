@@ -64231,7 +64231,7 @@ function normalizeRegistry(registry = DEFAULT_REGISTRY) {
   }
   if (url.username !== "" || url.password !== "") {
     throw new ToolError(
-      `Registry URL must not contain a user name or password (${url.protocol}//***@${url.host}${url.pathname}); give the token with NPM_TOKEN, --token or .npmrc instead`
+      `Registry URL must not contain a user name or password (${url.protocol}//***@${url.host}${url.pathname}); give the token with --token or .npmrc instead`
     );
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") {
@@ -64336,8 +64336,8 @@ async function request2(path13, accept, options) {
     }
   );
 }
-function describeStatus(response, path13) {
-  const hint = response.status === 401 || response.status === 403 ? " (check your npm token and its permissions)" : "";
+function describeStatus(response, path13, authHint) {
+  const hint = response.status === 401 || response.status === 403 ? ` (${authHint ?? "check your npm token and its permissions"})` : "";
   return `Registry returned HTTP ${response.status} for ${path13}${hint}`;
 }
 function formatLimit(maxBytes) {
@@ -64396,7 +64396,7 @@ async function registryJson(path13, options = {}) {
     return null;
   }
   if (!response.ok) {
-    throw new ToolError(describeStatus(response, path13));
+    throw new ToolError(describeStatus(response, path13, options.authHint));
   }
   const bytes = await readResponseBytes(
     response,
@@ -64415,12 +64415,13 @@ async function registryBytes(path13, options = {}) {
     timeoutMs: options.timeoutMs ?? 3e5
   });
   if (!response.ok) {
-    throw new ToolError(describeStatus(response, path13));
+    throw new ToolError(describeStatus(response, path13, options.authHint));
   }
   return readResponseBytes(response, MAX_REGISTRY_BYTES, `registry response for ${path13}`);
 }
 
 // ../packages/core/src/registry/auth.ts
+var ENV_TOKEN_NAMES = ["NPM_TOKEN", "NODE_AUTH_TOKEN"];
 function registryKey(registry) {
   const url = new URL(normalizeRegistry(registry));
   return `//${url.host}${url.pathname}`;
@@ -64475,16 +64476,31 @@ function readFileOrUndefined(file) {
     return void 0;
   }
 }
+function takesEnvTokens(registry) {
+  return normalizeRegistry(registry) === DEFAULT_REGISTRY;
+}
+function withheldTokenHint(registry, env = process.env) {
+  if (takesEnvTokens(registry)) {
+    return void 0;
+  }
+  const name = ENV_TOKEN_NAMES.find((candidate) => env[candidate]);
+  if (!name) {
+    return void 0;
+  }
+  return `${name} is set but was not sent: environment tokens only go to ${DEFAULT_REGISTRY}. If the token is meant for this registry, pass --token or add ${registryKey(registry)}:_authToken=\${${name}} to .npmrc`;
+}
 function resolveToken(registry, options = {}) {
   if (options.explicit) {
     return options.explicit;
   }
   const env = options.env ?? process.env;
-  if (env.NPM_TOKEN) {
-    return env.NPM_TOKEN;
-  }
-  if (env.NODE_AUTH_TOKEN) {
-    return env.NODE_AUTH_TOKEN;
+  if (takesEnvTokens(registry)) {
+    for (const name of ENV_TOKEN_NAMES) {
+      const token = env[name];
+      if (token) {
+        return token;
+      }
+    }
   }
   const read2 = options.readFile ?? readFileOrUndefined;
   for (const file of options.npmrcPaths ?? defaultNpmrcPaths(env)) {
@@ -64635,12 +64651,13 @@ async function fetchPublished(input, options = {}) {
     env: options.env,
     npmrcPaths: options.npmrcPaths
   });
-  const requestOptions = { ...options, registry, token };
+  const authHint = token ? void 0 : withheldTokenHint(registry, options.env);
+  const requestOptions = { ...options, registry, token, authHint };
   const specString = `${spec.name}@${spec.version}`;
   const manifest = await registryJson(versionPath(spec), requestOptions);
   if (manifest === null) {
     throw new ToolError(
-      `${specString} was not found on ${registry}. If it was just published, retry in a minute or run the check after the publish job (needs: publish). A staged version that is not approved yet is checked with --stage <id>.`
+      `${specString} was not found on ${registry}. If it was just published, retry in a minute or run the check after the publish job (needs: publish). A staged version that is not approved yet is checked with --stage <id>.${authHint ? ` ${authHint}.` : ""}`
     );
   }
   if (!isRecord(manifest) || manifest.name !== spec.name || manifest.version !== spec.version) {
@@ -64729,7 +64746,7 @@ async function fetchStaged(stageId, options = {}) {
   });
   if (!token) {
     throw new ToolError(
-      "Staged packages need an npm token. Set NPM_TOKEN, pass --token, or log in with npm so .npmrc has one."
+      registry === DEFAULT_REGISTRY ? "Staged packages need an npm token. Set NPM_TOKEN, pass --token, or log in with npm so .npmrc has one." : `Staged packages need a registry token. Pass --token or add ${registryKey(registry)}:_authToken=<token> to .npmrc; NPM_TOKEN and NODE_AUTH_TOKEN only go to ${DEFAULT_REGISTRY}.`
     );
   }
   const requestOptions = { ...options, registry, token };

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseNpmrcToken, registryKey, resolveToken } from "./auth.js";
+import { ToolError } from "../errors.js";
+import { parseNpmrcToken, registryKey, resolveToken, withheldTokenHint } from "./auth.js";
 
 const REGISTRY = "https://registry.npmjs.org/";
 
@@ -86,5 +87,107 @@ describe("resolveToken", () => {
 
   it("returns undefined when there is no token anywhere", () => {
     expect(resolveToken(REGISTRY, { env: {}, npmrcPaths: [], readFile })).toBeUndefined();
+  });
+
+  describe("with another registry (issue #81)", () => {
+    const OTHER = "https://npm.example.com/npm/";
+    const env = { NPM_TOKEN: "npm-publish-token", NODE_AUTH_TOKEN: "setup-node-token" };
+
+    it("does not hand out NPM_TOKEN or NODE_AUTH_TOKEN", () => {
+      expect(resolveToken(OTHER, { env, npmrcPaths, readFile })).toBeUndefined();
+      expect(
+        resolveToken(OTHER, { env: { NODE_AUTH_TOKEN: "b" }, npmrcPaths: [], readFile }),
+      ).toBeUndefined();
+    });
+
+    it("still uses an explicit token", () => {
+      expect(resolveToken(OTHER, { explicit: "flag", env, npmrcPaths, readFile })).toBe("flag");
+    });
+
+    it("uses the .npmrc line for that registry, also when it names an environment variable", () => {
+      const lines: Record<string, string> = {
+        "/a/.npmrc": "//npm.example.com/npm/:_authToken=private-token",
+        "/b/.npmrc": `//npm.example.com/:_authToken=\${NPM_TOKEN}`,
+        "/c/.npmrc": `//npm.example.com/npm/:_authToken=\${NODE_AUTH_TOKEN}`,
+      };
+      const read = (file: string) => lines[file];
+      expect(resolveToken(OTHER, { env, npmrcPaths: ["/a/.npmrc"], readFile: read })).toBe(
+        "private-token",
+      );
+      expect(resolveToken(OTHER, { env, npmrcPaths: ["/b/.npmrc"], readFile: read })).toBe(
+        "npm-publish-token",
+      );
+      expect(resolveToken(OTHER, { env, npmrcPaths: ["/c/.npmrc"], readFile: read })).toBe(
+        "setup-node-token",
+      );
+    });
+
+    it("does not use an .npmrc line of the public registry or of another host", () => {
+      const read = () =>
+        ["//registry.npmjs.org/:_authToken=npmjs", "//other.example.com/:_authToken=other"].join(
+          "\n",
+        );
+      expect(
+        resolveToken(OTHER, { env, npmrcPaths: ["/x/.npmrc"], readFile: read }),
+      ).toBeUndefined();
+    });
+
+    it.each([
+      ["plain HTTP", "http://registry.npmjs.org/"],
+      ["another port", "https://registry.npmjs.org:8443/"],
+      ["a path on the same host", "https://registry.npmjs.org/proxy/"],
+      ["the public registry's name as a subdomain", "https://registry.npmjs.org.evil.example/"],
+      ["the public registry's name as a path", "https://evil.example/registry.npmjs.org/"],
+      ["the same host with a trailing dot", "https://registry.npmjs.org./"],
+      ["a mirror of the public registry", "https://registry.yarnpkg.com/"],
+      ["a loopback registry", "http://localhost:4873/"],
+    ])("treats %s as another registry", (_, registry) => {
+      expect(resolveToken(registry, { env, npmrcPaths: [], readFile })).toBeUndefined();
+    });
+
+    it("refuses a URL that hides its host behind a user name instead of resolving a token", () => {
+      expect(() =>
+        resolveToken("https://registry.npmjs.org@evil.example/", { env, npmrcPaths: [], readFile }),
+      ).toThrow(ToolError);
+    });
+  });
+
+  it.each([
+    ["no registry given", undefined],
+    ["no trailing slash", "https://registry.npmjs.org"],
+    ["the default port spelled out", "https://registry.npmjs.org:443/"],
+    ["upper case", "HTTPS://REGISTRY.NPMJS.ORG/"],
+    ["a query and a fragment", "https://registry.npmjs.org/?x=1#y"],
+  ])("takes %s for the public registry and uses NPM_TOKEN", (_, registry) => {
+    expect(resolveToken(registry, { env: { NPM_TOKEN: "a" }, npmrcPaths: [], readFile })).toBe("a");
+  });
+});
+
+describe("withheldTokenHint", () => {
+  const OTHER = "https://npm.example.com/npm";
+
+  it("says nothing for the public registry or without an environment token", () => {
+    expect(withheldTokenHint(REGISTRY, { NPM_TOKEN: "a", NODE_AUTH_TOKEN: "b" })).toBeUndefined();
+    expect(withheldTokenHint(undefined, { NPM_TOKEN: "a" })).toBeUndefined();
+    expect(withheldTokenHint(OTHER, {})).toBeUndefined();
+    expect(withheldTokenHint(OTHER, { NPM_TOKEN: "", NODE_AUTH_TOKEN: "" })).toBeUndefined();
+  });
+
+  it("names the variable that was held back and the .npmrc line that would send it", () => {
+    expect(withheldTokenHint(OTHER, { NPM_TOKEN: "a", NODE_AUTH_TOKEN: "b" })).toBe(
+      `NPM_TOKEN is set but was not sent: environment tokens only go to https://registry.npmjs.org/. If the token is meant for this registry, pass --token or add //npm.example.com/npm/:_authToken=\${NPM_TOKEN} to .npmrc`,
+    );
+    expect(withheldTokenHint(OTHER, { NODE_AUTH_TOKEN: "b" })).toContain(
+      `add //npm.example.com/npm/:_authToken=\${NODE_AUTH_TOKEN} to .npmrc`,
+    );
+  });
+
+  it("never contains the token itself", () => {
+    const hint = withheldTokenHint(OTHER, {
+      NPM_TOKEN: "npm_s3cr3t",
+      NODE_AUTH_TOKEN: "gh_s3cr3t",
+    });
+    expect(hint).not.toContain("npm_s3cr3t");
+    expect(hint).not.toContain("gh_s3cr3t");
   });
 });

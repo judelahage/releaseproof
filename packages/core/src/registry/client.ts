@@ -12,10 +12,15 @@ export interface RegistryOptions {
   registry?: string | undefined;
   /** Bearer token for the registry. When absent, it is looked up in `env` and `npmrcPaths`. */
   token?: string | undefined;
-  /** Environment to read NPM_TOKEN / NODE_AUTH_TOKEN from. Defaults to process.env. */
+  /**
+   * Environment to read NPM_TOKEN / NODE_AUTH_TOKEN from (public npm registry only) and to
+   * expand `${VAR}` in .npmrc. Defaults to process.env.
+   */
   env?: NodeJS.ProcessEnv | undefined;
   /** .npmrc files to consult for a token. Defaults to the project and user files. */
   npmrcPaths?: string[] | undefined;
+  /** Advice for a 401/403 answer, in place of the generic one. Set by the fetchers. */
+  authHint?: string | undefined;
   /** Injectable fetch, for tests. */
   fetch?: typeof fetch | undefined;
   /** Request timeout in milliseconds. */
@@ -36,7 +41,7 @@ export function normalizeRegistry(registry: string = DEFAULT_REGISTRY): string {
   }
   if (url.username !== "" || url.password !== "") {
     throw new ToolError(
-      `Registry URL must not contain a user name or password (${url.protocol}//***@${url.host}${url.pathname}); give the token with NPM_TOKEN, --token or .npmrc instead`,
+      `Registry URL must not contain a user name or password (${url.protocol}//***@${url.host}${url.pathname}); give the token with --token or .npmrc instead`,
     );
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") {
@@ -175,10 +180,10 @@ async function request(path: string, accept: string, options: RegistryOptions): 
   );
 }
 
-function describeStatus(response: Response, path: string): string {
+function describeStatus(response: Response, path: string, authHint?: string): string {
   const hint =
     response.status === 401 || response.status === 403
-      ? " (check your npm token and its permissions)"
+      ? ` (${authHint ?? "check your npm token and its permissions"})`
       : "";
   return `Registry returned HTTP ${response.status} for ${path}${hint}`;
 }
@@ -253,7 +258,7 @@ export async function registryJson<T>(
     return null;
   }
   if (!response.ok) {
-    throw new ToolError(describeStatus(response, path));
+    throw new ToolError(describeStatus(response, path, options.authHint));
   }
   const bytes = await readResponseBytes(
     response,
@@ -274,7 +279,7 @@ export async function registryBytes(path: string, options: RegistryOptions = {})
     timeoutMs: options.timeoutMs ?? 300_000,
   });
   if (!response.ok) {
-    throw new ToolError(describeStatus(response, path));
+    throw new ToolError(describeStatus(response, path, options.authHint));
   }
   return readResponseBytes(response, MAX_REGISTRY_BYTES, `registry response for ${path}`);
 }

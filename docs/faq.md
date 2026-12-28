@@ -176,7 +176,9 @@ npx releaseproof check --stage <stage-id> --repo https://github.com/<owner>/<rep
   `--token`, the `NPM_TOKEN` or `NODE_AUTH_TOKEN` environment variable, then the project and
   user `.npmrc` that `npm login` writes. A granular access token limited to the package with
   "Read and write (stage only)" is enough. Prefer the environment variable or `.npmrc` over
-  `--token`, which ends up in your shell history.
+  `--token`, which ends up in your shell history. The two environment variables are only sent
+  to `https://registry.npmjs.org/`; see
+  [private registries](#how-do-i-use-a-private-registry---registry-npm_token) for any other.
 - In the GitHub Action, use the `stage` input and pass the token as `NPM_TOKEN` in the step's
   `env`. The trusted-publishing (OIDC) token of a release job cannot download staged items.
 
@@ -249,17 +251,36 @@ with `--network none`, regardless of `--offline`; clone and install have network
 
 ## How do I use a private registry (`--registry`, `NPM_TOKEN`)?
 
-Pass the registry's base URL with `--registry`, and a token the same way as for staged
-versions (`--token`, `NPM_TOKEN`, `NODE_AUTH_TOKEN` or `.npmrc`):
+Pass the registry's base URL with `--registry`. When the registry needs a token, give it in
+the `.npmrc` line for that registry's host, the line npm itself reads:
+
+```ini
+# .npmrc in the project directory or your home directory
+//npm.example.com/:_authToken=${NPM_TOKEN}
+```
 
 ```bash
 NPM_TOKEN=<token> npx releaseproof check @myorg/pkg@1.2.3 --registry https://npm.example.com/
 ```
 
-Tokens in `.npmrc` are matched by registry host and path (`//npm.example.com/:_authToken=...`).
-Tokens require HTTPS except on `localhost`, `127.0.0.1` or `::1`; HTTP requests without a token remain allowed.
-The `registry=` and `@scope:registry=` lines of `.npmrc` are not read yet, so `--registry` is
-needed every time (tracked in #9 and #33).
+`NPM_TOKEN` and `NODE_AUTH_TOKEN` on their own are only sent to `https://registry.npmjs.org/`.
+They name no registry, and the npm publish token of a CI job must not reach whatever
+`--registry` points at. Earlier versions sent them to every registry. If a check of a private
+package now fails with HTTP 401, HTTP 403 or `was not found`, the error names the variable that
+was held back and the `.npmrc` line to add. Add it only when the token belongs to that
+registry: a public mirror does not need your npm token.
+
+- Tokens in `.npmrc` are matched by registry host and path
+  (`//npm.example.com/:_authToken=...`), and `${VAR}` is filled in from the environment, as npm
+  does. `npm login --registry https://npm.example.com/` writes such a line.
+- In GitHub Actions, `actions/setup-node` with `registry-url: https://npm.example.com/` writes
+  that line for `NODE_AUTH_TOKEN`. Set `NODE_AUTH_TOKEN` in the `env` of the releaseproof step.
+- `--token <token>` is sent to the registry you name, whichever it is. It ends up in your shell
+  history, so prefer `.npmrc`.
+- Tokens require HTTPS except on `localhost`, `127.0.0.1` or `::1`; HTTP requests without a
+  token remain allowed.
+- The `registry=` and `@scope:registry=` lines of `.npmrc` are not read yet, so `--registry` is
+  needed every time (tracked in #9 and #33).
 
 ---
 

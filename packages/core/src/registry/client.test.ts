@@ -129,6 +129,19 @@ describe("registryJson", () => {
     );
   });
 
+  it("gives the caller's advice on 401/403 instead, and on no other status", async () => {
+    for (const status of [401, 403]) {
+      const mock = fetchReturning(new Response("", { status }));
+      await expect(
+        registryBytes("/x", { fetch: asFetch(mock), authHint: "the token was held back" }),
+      ).rejects.toThrow(`Registry returned HTTP ${status} for /x (the token was held back)`);
+    }
+    const mock = fetchReturning(new Response("", { status: 500 }));
+    await expect(
+      registryJson("/x", { fetch: asFetch(mock), authHint: "the token was held back" }),
+    ).rejects.toThrow(/^Registry returned HTTP 500 for \/x$/);
+  });
+
   it("throws ToolError on invalid JSON", async () => {
     const mock = fetchReturning(new Response("<html>", { status: 200 }));
     await expect(registryJson("/x", { fetch: asFetch(mock) })).rejects.toThrow(/invalid JSON/);
