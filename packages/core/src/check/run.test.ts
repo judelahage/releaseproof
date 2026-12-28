@@ -311,6 +311,23 @@ describe("runCheck", () => {
   });
 });
 
+describe("runCheck on a release with a risky line added to an existing file (#252)", () => {
+  it("differs from source as before, with the pointer to the line ahead of the patch", async () => {
+    const report = await runCheck(
+      { spec: "@releaseproof/fixture@1.0.0" },
+      depsFor({ release: "attacked-child-process" }),
+    );
+    expect(report.verdict.status).toBe("differs-from-source");
+    expect(report.verdict.exitCode).toBe(1);
+    expect(report.verdict.findings.map((finding) => `${finding.severity}:${finding.id}`)).toEqual([
+      "high:suspicious-code-added",
+      "high:file-changed",
+    ]);
+    expect(report.verdict.findings[0]?.detail).toContain("line 4: child_process (runs commands)");
+    expect(report.verdict.counts.high).toBe(2);
+  });
+});
+
 describe("runCheck with a staged version", () => {
   const stageId = "123e4567-e89b-12d3-a456-426614174000";
 

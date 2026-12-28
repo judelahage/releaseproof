@@ -11156,11 +11156,11 @@ var require_pluralizer = __commonJS({
         this.singular = singular;
         this.plural = plural;
       }
-      pluralize(count3) {
-        const one = count3 === 1;
+      pluralize(count4) {
+        const one = count4 === 1;
         const keys = one ? singulars : plurals;
         const noun = one ? this.singular : this.plural;
-        return { ...keys, count: count3, noun };
+        return { ...keys, count: count4, noun };
       }
     };
   }
@@ -18541,15 +18541,15 @@ ${value}`;
           pos = 0;
         }
       }
-      discardLeadingBytes(count3) {
-        while (count3 > 0 && this.lineChunkIndex < this.chunks.length) {
+      discardLeadingBytes(count4) {
+        while (count4 > 0 && this.lineChunkIndex < this.chunks.length) {
           const chunk = this.chunks[this.lineChunkIndex];
           const remaining = chunk.length - this.linePos;
-          if (count3 < remaining) {
-            this.linePos += count3;
-            count3 = 0;
+          if (count4 < remaining) {
+            this.linePos += count4;
+            count4 = 0;
           } else {
-            count3 -= remaining;
+            count4 -= remaining;
             this.lineChunkIndex++;
             this.linePos = 0;
           }
@@ -60698,6 +60698,341 @@ function tokenize(value, options) {
   return retLines;
 }
 
+function parsePatch(uniDiff) {
+  const diffstr = uniDiff.split(/\n/), list = [];
+  let i2 = 0;
+  function isGitDiffHeader(line) {
+    return /^diff --git /.test(line);
+  }
+  function isDiffHeader(line) {
+    return isGitDiffHeader(line) || /^Index:\s/.test(line) || /^diff(?: -r \w+)+\s/.test(line);
+  }
+  function isFileHeader(line) {
+    return /^(---|\+\+\+)\s/.test(line);
+  }
+  function isHunkHeader(line) {
+    return /^@@\s/.test(line);
+  }
+  function parseIndex() {
+    var _a;
+    const index = {};
+    index.hunks = [];
+    list.push(index);
+    let seenDiffHeader = false;
+    while (i2 < diffstr.length) {
+      const line = diffstr[i2];
+      if (isFileHeader(line) || isHunkHeader(line)) {
+        break;
+      }
+      if (isGitDiffHeader(line)) {
+        if (seenDiffHeader) {
+          return;
+        }
+        seenDiffHeader = true;
+        index.isGit = true;
+        const paths = parseGitDiffHeader(line);
+        if (paths) {
+          index.oldFileName = paths.oldFileName;
+          index.newFileName = paths.newFileName;
+        }
+        i2++;
+        while (i2 < diffstr.length) {
+          const extLine = diffstr[i2];
+          if (isFileHeader(extLine) || isHunkHeader(extLine) || isDiffHeader(extLine)) {
+            break;
+          }
+          const renameFromMatch = /^rename from (.*)/.exec(extLine);
+          if (renameFromMatch) {
+            index.oldFileName = "a/" + unquoteIfQuoted(renameFromMatch[1]);
+            index.isRename = true;
+          }
+          const renameToMatch = /^rename to (.*)/.exec(extLine);
+          if (renameToMatch) {
+            index.newFileName = "b/" + unquoteIfQuoted(renameToMatch[1]);
+            index.isRename = true;
+          }
+          const copyFromMatch = /^copy from (.*)/.exec(extLine);
+          if (copyFromMatch) {
+            index.oldFileName = "a/" + unquoteIfQuoted(copyFromMatch[1]);
+            index.isCopy = true;
+          }
+          const copyToMatch = /^copy to (.*)/.exec(extLine);
+          if (copyToMatch) {
+            index.newFileName = "b/" + unquoteIfQuoted(copyToMatch[1]);
+            index.isCopy = true;
+          }
+          const newFileModeMatch = /^new file mode (\d+)/.exec(extLine);
+          if (newFileModeMatch) {
+            index.isCreate = true;
+            index.newMode = newFileModeMatch[1];
+          }
+          const deletedFileModeMatch = /^deleted file mode (\d+)/.exec(extLine);
+          if (deletedFileModeMatch) {
+            index.isDelete = true;
+            index.oldMode = deletedFileModeMatch[1];
+          }
+          const oldModeMatch = /^old mode (\d+)/.exec(extLine);
+          if (oldModeMatch) {
+            index.oldMode = oldModeMatch[1];
+          }
+          const newModeMatch = /^new mode (\d+)/.exec(extLine);
+          if (newModeMatch) {
+            index.newMode = newModeMatch[1];
+          }
+          if (/^Binary files /.test(extLine)) {
+            index.isBinary = true;
+          }
+          i2++;
+        }
+        continue;
+      } else if (isDiffHeader(line)) {
+        if (seenDiffHeader) {
+          return;
+        }
+        seenDiffHeader = true;
+        const headerMatch = /^(?:Index:|diff(?: -r \w+)+)\s+/.exec(line);
+        if (headerMatch) {
+          index.index = line.substring(headerMatch[0].length).trim();
+        }
+      }
+      i2++;
+    }
+    parseFileHeader(index);
+    parseFileHeader(index);
+    if (index.oldFileName === void 0 !== (index.newFileName === void 0)) {
+      throw new Error("Missing " + (index.oldFileName !== void 0 ? '"+++ ..."' : '"--- ..."') + " file header for " + ((_a = index.oldFileName) !== null && _a !== void 0 ? _a : index.newFileName));
+    }
+    while (i2 < diffstr.length) {
+      const line = diffstr[i2];
+      if (isDiffHeader(line) || isFileHeader(line) || /^===================================================================/.test(line)) {
+        break;
+      } else if (isHunkHeader(line)) {
+        index.hunks.push(parseHunk());
+      } else {
+        i2++;
+      }
+    }
+  }
+  function parseGitDiffHeader(line) {
+    const rest = line.substring("diff --git ".length);
+    if (rest.startsWith('"')) {
+      const oldPath = parseQuotedFileName(rest);
+      if (oldPath === null) {
+        return null;
+      }
+      const afterOld = rest.substring(oldPath.rawLength + 1);
+      let newFileName;
+      if (afterOld.startsWith('"')) {
+        const newPath = parseQuotedFileName(afterOld);
+        if (newPath === null) {
+          return null;
+        }
+        newFileName = newPath.fileName;
+      } else {
+        newFileName = afterOld;
+      }
+      return {
+        oldFileName: oldPath.fileName,
+        newFileName
+      };
+    }
+    const quoteIdx = rest.indexOf('"');
+    if (quoteIdx > 0) {
+      const oldFileName = rest.substring(0, quoteIdx - 1);
+      const newPath = parseQuotedFileName(rest.substring(quoteIdx));
+      if (newPath === null) {
+        return null;
+      }
+      return {
+        oldFileName,
+        newFileName: newPath.fileName
+      };
+    }
+    if (rest.startsWith("a/")) {
+      const splits = [];
+      let idx = 0;
+      while (true) {
+        idx = rest.indexOf(" b/", idx + 1);
+        if (idx === -1) {
+          break;
+        }
+        splits.push(idx);
+      }
+      if (splits.length > 0) {
+        const mid = splits[Math.floor(splits.length / 2)];
+        return {
+          oldFileName: rest.substring(0, mid),
+          newFileName: rest.substring(mid + 1)
+        };
+      }
+    }
+    return null;
+  }
+  function unquoteIfQuoted(s3) {
+    if (s3.startsWith('"')) {
+      const parsed = parseQuotedFileName(s3);
+      if (parsed) {
+        return parsed.fileName;
+      }
+    }
+    return s3;
+  }
+  function parseQuotedFileName(s3) {
+    if (!s3.startsWith('"')) {
+      return null;
+    }
+    let result = "";
+    let j2 = 1;
+    while (j2 < s3.length) {
+      if (s3[j2] === '"') {
+        return { fileName: result, rawLength: j2 + 1 };
+      }
+      if (s3[j2] === "\\" && j2 + 1 < s3.length) {
+        j2++;
+        switch (s3[j2]) {
+          case "a":
+            result += "\x07";
+            break;
+          case "b":
+            result += "\b";
+            break;
+          case "f":
+            result += "\f";
+            break;
+          case "n":
+            result += "\n";
+            break;
+          case "r":
+            result += "\r";
+            break;
+          case "t":
+            result += "	";
+            break;
+          case "v":
+            result += "\v";
+            break;
+          case "\\":
+            result += "\\";
+            break;
+          case '"':
+            result += '"';
+            break;
+          case "0":
+          case "1":
+          case "2":
+          case "3":
+          case "4":
+          case "5":
+          case "6":
+          case "7": {
+            if (j2 + 2 >= s3.length || s3[j2 + 1] < "0" || s3[j2 + 1] > "7" || s3[j2 + 2] < "0" || s3[j2 + 2] > "7") {
+              return null;
+            }
+            const bytes = [parseInt(s3.substring(j2, j2 + 3), 8)];
+            j2 += 3;
+            while (s3[j2] === "\\" && s3[j2 + 1] >= "0" && s3[j2 + 1] <= "7") {
+              if (j2 + 3 >= s3.length || s3[j2 + 2] < "0" || s3[j2 + 2] > "7" || s3[j2 + 3] < "0" || s3[j2 + 3] > "7") {
+                return null;
+              }
+              bytes.push(parseInt(s3.substring(j2 + 1, j2 + 4), 8));
+              j2 += 4;
+            }
+            result += new TextDecoder("utf-8").decode(new Uint8Array(bytes));
+            continue;
+          }
+          // Note that in C, there are also three kinds of hex escape sequences:
+          // - \xhh
+          // - \uhhhh
+          // - \Uhhhhhhhh
+          // We do not bother to parse them here because, so far as we know,
+          // they are never emitted by any tools that generate unified diff
+          // format diffs, and so for now jsdiff does not consider them legal.
+          default:
+            return null;
+        }
+      } else {
+        result += s3[j2];
+      }
+      j2++;
+    }
+    return null;
+  }
+  function parseFileHeader(index) {
+    const fileHeaderMatch = /^(---|\+\+\+)\s+/.exec(diffstr[i2]);
+    if (fileHeaderMatch) {
+      const prefix = fileHeaderMatch[1], data = diffstr[i2].substring(3).trim().split("	", 2), header = (data[1] || "").trim();
+      let fileName = data[0];
+      if (fileName.startsWith('"')) {
+        fileName = unquoteIfQuoted(fileName);
+      } else {
+        fileName = fileName.replace(/\\\\/g, "\\");
+      }
+      if (prefix === "---") {
+        index.oldFileName = fileName;
+        index.oldHeader = header;
+      } else {
+        index.newFileName = fileName;
+        index.newHeader = header;
+      }
+      i2++;
+    }
+  }
+  function parseHunk() {
+    var _a;
+    const chunkHeaderIndex = i2, chunkHeaderLine = diffstr[i2++], chunkHeader = chunkHeaderLine.split(/@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+    const hunk = {
+      oldStart: +chunkHeader[1],
+      oldLines: typeof chunkHeader[2] === "undefined" ? 1 : +chunkHeader[2],
+      newStart: +chunkHeader[3],
+      newLines: typeof chunkHeader[4] === "undefined" ? 1 : +chunkHeader[4],
+      lines: []
+    };
+    if (hunk.oldLines === 0) {
+      hunk.oldStart += 1;
+    }
+    if (hunk.newLines === 0) {
+      hunk.newStart += 1;
+    }
+    let addCount = 0, removeCount = 0;
+    for (; i2 < diffstr.length && (removeCount < hunk.oldLines || addCount < hunk.newLines || ((_a = diffstr[i2]) === null || _a === void 0 ? void 0 : _a.startsWith("\\"))); i2++) {
+      const operation = diffstr[i2].length == 0 && i2 != diffstr.length - 1 ? " " : diffstr[i2][0];
+      if (operation === "+" || operation === "-" || operation === " " || operation === "\\") {
+        hunk.lines.push(diffstr[i2]);
+        if (operation === "+") {
+          addCount++;
+        } else if (operation === "-") {
+          removeCount++;
+        } else if (operation === " ") {
+          addCount++;
+          removeCount++;
+        }
+      } else {
+        throw new Error(`Hunk at line ${chunkHeaderIndex + 1} contained invalid line ${diffstr[i2]}`);
+      }
+    }
+    if (!addCount && hunk.newLines === 1) {
+      hunk.newLines = 0;
+    }
+    if (!removeCount && hunk.oldLines === 1) {
+      hunk.oldLines = 0;
+    }
+    if (addCount !== hunk.newLines) {
+      throw new Error("Added line count did not match for hunk at line " + (chunkHeaderIndex + 1));
+    }
+    if (removeCount !== hunk.oldLines) {
+      throw new Error("Removed line count did not match for hunk at line " + (chunkHeaderIndex + 1));
+    }
+    if (i2 < diffstr.length && diffstr[i2] && /^[+ -]/.test(diffstr[i2]) && !isFileHeader(diffstr[i2])) {
+      throw new Error("Hunk at line " + (chunkHeaderIndex + 1) + " has more lines than expected (expected " + hunk.oldLines + " old lines and " + hunk.newLines + " new lines)");
+    }
+    return hunk;
+  }
+  while (i2 < diffstr.length) {
+    parseIndex();
+  }
+  return list;
+}
+
 function needsQuoting(s3) {
   for (let i2 = 0; i2 < s3.length; i2++) {
     if (s3[i2] < " " || s3[i2] > "~" || s3[i2] === '"' || s3[i2] === "\\") {
@@ -64114,17 +64449,17 @@ function readTarball(bytes, limits = DEFAULT_TARBALL_LIMITS) {
   const problems = [];
   const raw = [];
   let totalBytes = 0;
-  let count3 = 0;
+  let count4 = 0;
   let stopped = false;
   const parser = new rt({
     strict: false,
     onReadEntry(entry) {
-      count3 += 1;
+      count4 += 1;
       if (stopped) {
         entry.resume();
         return;
       }
-      if (count3 > limits.maxEntries) {
+      if (count4 > limits.maxEntries) {
         stopped = true;
         problems.push(`more than ${limits.maxEntries} entries; stopped reading`);
         entry.resume();
@@ -64863,12 +65198,12 @@ function decodeDerUtf8String(bytes) {
   let length = bytes[offset] ?? 0;
   offset += 1;
   if (length & 128) {
-    const count3 = length & 127;
-    if (count3 === 0 || count3 > 4 || bytes.length < offset + count3) {
+    const count4 = length & 127;
+    if (count4 === 0 || count4 > 4 || bytes.length < offset + count4) {
       return void 0;
     }
     length = 0;
-    for (let i2 = 0; i2 < count3; i2 += 1) {
+    for (let i2 = 0; i2 < count4; i2 += 1) {
       length = length * 256 + (bytes[offset] ?? 0);
       offset += 1;
     }
@@ -64889,15 +65224,15 @@ function readTlv(bytes, offset, limit) {
   let length = bytes[offset + 1] ?? 0;
   let start = offset + 2;
   if (length & 128) {
-    const count3 = length & 127;
-    if (count3 === 0 || count3 > 4 || start + count3 > limit) {
+    const count4 = length & 127;
+    if (count4 === 0 || count4 > 4 || start + count4 > limit) {
       return void 0;
     }
     length = 0;
-    for (let i2 = 0; i2 < count3; i2 += 1) {
+    for (let i2 = 0; i2 < count4; i2 += 1) {
       length = length * 256 + (bytes[start + i2] ?? 0);
     }
-    start += count3;
+    start += count4;
   }
   const end = start + length;
   return end <= limit ? { tag, start, end } : void 0;
@@ -69223,7 +69558,7 @@ function parseMilliseconds(milliseconds) {
 }
 
 var isZero = (value) => value === 0 || value === 0n;
-var pluralize = (word, count3) => count3 === 1 || count3 === 1n ? word : `${word}s`;
+var pluralize = (word, count4) => count4 === 1 || count4 === 1n ? word : `${word}s`;
 var SECOND_ROUNDING_EPSILON = 1e-7;
 var ONE_DAY_IN_MILLISECONDS = 24n * 60n * 60n * 1000n;
 function prettyMilliseconds(milliseconds, options) {
@@ -71670,12 +72005,12 @@ var SignalExit = class extends SignalExitBase {
     for (const sig of signals) {
       this.#sigListeners[sig] = () => {
         const listeners = this.#process.listeners(sig);
-        let { count: count3 } = this.#emitter;
+        let { count: count4 } = this.#emitter;
         const p2 = process14;
         if (typeof p2.__signal_exit_emitter__ === "object" && typeof p2.__signal_exit_emitter__.count === "number") {
-          count3 += p2.__signal_exit_emitter__.count;
+          count4 += p2.__signal_exit_emitter__.count;
         }
-        if (listeners.length === count3) {
+        if (listeners.length === count4) {
           this.unload();
           const ret = this.#emitter.emit("exit", null, sig);
           const s3 = sig === "SIGHUP" ? this.#hupSig : sig;
@@ -74429,6 +74764,7 @@ function isCodePath(path13) {
 function isCodeFile(path13, content) {
   return isCodePath(path13) || content[0] === 35 && content[1] === 33;
 }
+var DYNAMIC_EVAL = /\beval\s*\(|\bnew\s+Function\s*\(|\bFunction\s*\(\s*["'`]/;
 function count2(text, pattern) {
   return text.match(pattern)?.length ?? 0;
 }
@@ -74452,7 +74788,7 @@ function analyzeCode(text) {
     reasons.push(`${hexEscapes} hex or unicode escape sequences`);
     score += 1;
   }
-  const dynamicEval = /\beval\s*\(|\bnew\s+Function\s*\(|\bFunction\s*\(\s*["'`]/.test(text);
+  const dynamicEval = DYNAMIC_EVAL.test(text);
   if (dynamicEval) {
     reasons.push("dynamic code evaluation (eval / Function)");
     score += 1;
@@ -74464,6 +74800,161 @@ function analyzeCode(text) {
   }
   const obfuscated = score >= 2;
   return { minified, obfuscated, reasons };
+}
+
+// ../packages/core/src/rules/added-code.ts
+var PATTERNS = [
+  { category: "commands", label: "child_process", regex: /\bchild_process\b/g },
+  { category: "commands", label: "execSync(", regex: /\bexec(?:File)?Sync\s*\(/g },
+  { category: "commands", label: "spawn(", regex: /\bspawn(?:Sync)?\s*\(/g },
+  {
+    category: "eval",
+    label: "eval( / new Function(",
+    regex: new RegExp(DYNAMIC_EVAL.source, "g")
+  },
+  {
+    category: "eval",
+    label: "vm.runIn\u2026",
+    regex: /\bvm\.runIn(?:Context|NewContext|ThisContext)\b/g
+  },
+  {
+    category: "encoded",
+    label: 'Buffer.from(\u2026, "base64")',
+    regex: /\bBuffer\.from\s*\([^)]{0,200}["'`]base64["'`]\s*\)/g
+  },
+  { category: "encoded", label: "atob(", regex: /\batob\s*\(/g },
+  { category: "environment", label: "process.env", regex: /\bprocess\.env\b/g },
+  { category: "network", label: "fetch(", regex: /\bfetch\s*\(/g },
+  { category: "network", label: "http(s).request", regex: /\bhttps?\.(?:request|get)\s*\(/g },
+  { category: "network", label: "net.connect", regex: /\bnet\.(?:connect|createConnection)\s*\(/g },
+  { category: "network", label: "dns.", regex: /\bdns\.[A-Za-z]\w*/g }
+];
+var ADDED_CODE_REASONS = {
+  commands: "runs commands",
+  eval: "runs strings as code",
+  encoded: "decodes a payload next to code that runs it",
+  exfiltration: "reads the environment and talks to the network",
+  endpoint: "a URL host the source's file does not have"
+};
+var URL_HOST = /\b(?:https?|wss?):\/\/([A-Za-z0-9][A-Za-z0-9.-]{0,252})/gi;
+var MAX_ADDED_LINES_SCANNED = 5e3;
+var MAX_WHOLE_FILE_SCAN_BYTES = 8 * 1024 * 1024;
+function count3(text, regex) {
+  return text.match(regex)?.length ?? 0;
+}
+function hostsIn(text) {
+  const hosts = /* @__PURE__ */ new Set();
+  for (const match of text.matchAll(URL_HOST)) {
+    const host = (match[1] ?? "").toLowerCase().replace(/[.-]+$/, "");
+    if (host !== "") {
+      hosts.add(host);
+    }
+  }
+  return [...hosts];
+}
+function hitsInGroup(added, removed) {
+  if (added.length === 0) {
+    return [];
+  }
+  const hits = [];
+  const removedText = removed.join("\n");
+  const addedText = added.map((entry) => entry.text).join("\n");
+  for (const pattern of PATTERNS) {
+    if (count3(addedText, pattern.regex) <= count3(removedText, pattern.regex)) {
+      continue;
+    }
+    for (const entry of added) {
+      if (count3(entry.text, pattern.regex) > 0) {
+        hits.push({ line: entry.line, pattern });
+      }
+    }
+  }
+  return hits;
+}
+function report(hits, endpoints) {
+  const has = (category) => hits.some((hit) => hit.pattern.category === category);
+  const runsCode = has("commands") || has("eval");
+  const exfiltrates = has("environment") && has("network");
+  const matches = [];
+  for (const { line, pattern } of hits) {
+    const { category, label } = pattern;
+    if (category === "commands" || category === "eval") {
+      matches.push({ line, pattern: label, why: ADDED_CODE_REASONS[category] });
+    } else if (category === "encoded" && runsCode) {
+      matches.push({ line, pattern: label, why: ADDED_CODE_REASONS.encoded });
+    } else if ((category === "environment" || category === "network") && exfiltrates) {
+      matches.push({ line, pattern: label, why: ADDED_CODE_REASONS.exfiltration });
+    }
+  }
+  matches.push(...endpoints);
+  const seen = /* @__PURE__ */ new Set();
+  return matches.filter((match) => {
+    const key = `${match.line}\0${match.pattern}`;
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  }).sort(
+    (a2, b2) => (a2.line ?? 0) - (b2.line ?? 0) || a2.pattern.localeCompare(b2.pattern) || a2.why.localeCompare(b2.why)
+  );
+}
+function scanAddedCode(patch, released, rebuilt) {
+  const rebuiltLower = rebuilt.toLowerCase();
+  const isNewHost = (host) => !rebuiltLower.includes(host);
+  const endpoint2 = (line, host) => ({
+    line,
+    pattern: host,
+    why: ADDED_CODE_REASONS.endpoint
+  });
+  if (patch === void 0) {
+    if (released.length > MAX_WHOLE_FILE_SCAN_BYTES || rebuilt.length > MAX_WHOLE_FILE_SCAN_BYTES) {
+      return { matches: [], truncated: true };
+    }
+    const hits2 = PATTERNS.filter(
+      (pattern) => count3(released, pattern.regex) > count3(rebuilt, pattern.regex)
+    ).map((pattern) => ({ line: void 0, pattern }));
+    const endpoints2 = hostsIn(released).filter(isNewHost).map((host) => endpoint2(void 0, host));
+    return { matches: report(hits2, endpoints2), truncated: false };
+  }
+  const hits = [];
+  const endpoints = [];
+  let scanned = 0;
+  let truncated = false;
+  for (const hunk of parsePatch(patch)[0]?.hunks ?? []) {
+    let line = hunk.newStart;
+    let added = [];
+    let removed = [];
+    const flush = () => {
+      hits.push(...hitsInGroup(added, removed));
+      for (const entry of added) {
+        for (const host of hostsIn(entry.text).filter(isNewHost)) {
+          endpoints.push(endpoint2(entry.line, host));
+        }
+      }
+      added = [];
+      removed = [];
+    };
+    for (const raw of hunk.lines) {
+      const text = raw.slice(1);
+      if (raw.startsWith("+")) {
+        if (scanned < MAX_ADDED_LINES_SCANNED) {
+          added.push({ line, text });
+          scanned += 1;
+        } else {
+          truncated = true;
+        }
+        line += 1;
+      } else if (raw.startsWith("-")) {
+        removed.push(text);
+      } else if (raw.startsWith(" ")) {
+        flush();
+        line += 1;
+      }
+    }
+    flush();
+  }
+  return { matches: report(hits, endpoints), truncated };
 }
 
 // ../packages/core/src/rules/files.ts
@@ -74493,6 +74984,7 @@ var UNEXPECTED_PATHS = [
     why: "private keys and credential files must never ship in a package"
   }
 ];
+var MAX_SUSPICIOUS_LINES_SHOWN = 20;
 var NATIVE_PATTERNS = /(^|\/)binding\.gyp$|\.(node|so|dll|dylib|exe|a|lib)$/i;
 var ASSET_EXTENSIONS = /* @__PURE__ */ new Set([
   "png",
@@ -74650,7 +75142,38 @@ function fileRules(context4) {
       paths: typeChanges.map((change) => change.path)
     });
   }
-  const contentChanges = changed.filter((change) => change.kind === "content");
+  const unsortedContentChanges = changed.filter((change) => change.kind === "content");
+  const suspicious = /* @__PURE__ */ new Map();
+  for (const change of unsortedContentChanges) {
+    const released = release.entries.get(change.path)?.content;
+    const rebuilt = context4.rebuild?.entries.get(change.path)?.content;
+    if (!released || !rebuilt || !change.release.text || !change.rebuild.text) {
+      continue;
+    }
+    const result = scanAddedCode(change.patch, released.toString("utf8"), rebuilt.toString("utf8"));
+    if (result.matches.length > 0) {
+      suspicious.set(change.path, result);
+    }
+  }
+  const contentChanges = [
+    ...unsortedContentChanges.filter((change) => suspicious.has(change.path)),
+    ...unsortedContentChanges.filter((change) => !suspicious.has(change.path))
+  ];
+  for (const [path13, result] of suspicious) {
+    const shown = result.matches.slice(0, MAX_SUSPICIOUS_LINES_SHOWN);
+    const lines = shown.map(
+      (match) => `${match.line === void 0 ? "somewhere in the file" : `line ${match.line}`}: ${match.pattern} (${match.why})`
+    );
+    const more = result.matches.length - shown.length;
+    findings.push({
+      id: "suspicious-code-added",
+      severity: "high",
+      title: `risky code added to ${path13}: ${[...new Set(result.matches.map((match) => match.why))].join("; ")}`,
+      detail: `${lines.join("; ")}${more > 0 ? `; and ${more} more` : ""}.${result.truncated ? ` Only the first ${MAX_ADDED_LINES_SCANNED} added lines were scanned.` : ""} These lines are in the release but not in a clean build of the source.`,
+      paths: [path13],
+      evidence: { matches: shown, total: result.matches.length, truncated: result.truncated }
+    });
+  }
   if (contentChanges.length > 0) {
     findings.push({
       id: "file-changed",
@@ -75136,11 +75659,20 @@ var SEVERITY_ORDER = {
   low: 3,
   info: 4
 };
+var FIRST_WITHIN_SEVERITY = ["suspicious-code-added"];
+function rankWithinSeverity(id) {
+  const index = FIRST_WITHIN_SEVERITY.indexOf(id);
+  return index === -1 ? FIRST_WITHIN_SEVERITY.length : index;
+}
 function sortFindings(findings) {
   return [...findings].sort((a2, b2) => {
     const bySeverity = SEVERITY_ORDER[a2.severity] - SEVERITY_ORDER[b2.severity];
     if (bySeverity !== 0) {
       return bySeverity;
+    }
+    const byRank = rankWithinSeverity(a2.id) - rankWithinSeverity(b2.id);
+    if (byRank !== 0) {
+      return byRank;
     }
     const byId = a2.id.localeCompare(b2.id);
     if (byId !== 0) {
@@ -75511,8 +76043,8 @@ async function runCheck(options, deps = defaultDeps) {
 var ISSUE_BODY_LIMIT = 6e4;
 var SUMMARY_LIMIT = 1e3;
 var UNNAMED_PACKAGE = "(package name not shown: the registry returned a malformed one)";
-function packageLabel(report) {
-  const label = `${report.package.name}@${report.package.version}`;
+function packageLabel(report2) {
+  const label = `${report2.package.name}@${report2.package.version}`;
   try {
     parseSpec(label);
     return label;
@@ -75541,7 +76073,7 @@ function findingBullets(findings) {
     }
   }
   return [...groups].map(
-    ([id, { severity, count: count3 }]) => `- **${severity}** [\`${id}\`](${ruleUrl(id)})${count3 > 1 ? ` (${count3})` : ""}
+    ([id, { severity, count: count4 }]) => `- **${severity}** [\`${id}\`](${ruleUrl(id)})${count4 > 1 ? ` (${count4})` : ""}
 `
   );
 }
@@ -75561,16 +76093,16 @@ ${fence}
 
 `;
 }
-function renderMarkdown(report, textReport, options = {}) {
+function renderMarkdown(report2, textReport, options = {}) {
   const maxChars = options.maxChars ?? ISSUE_BODY_LIMIT;
-  const label = packageLabel(report);
-  let body = `## ${HEADINGS[report.verdict.status]} \u2014 ${label ? `\`${label}\`` : UNNAMED_PACKAGE}
+  const label = packageLabel(report2);
+  let body = `## ${HEADINGS[report2.verdict.status]} \u2014 ${label ? `\`${label}\`` : UNNAMED_PACKAGE}
 
 `;
-  body += summaryBlock(report.verdict.summary);
-  const counts = report.verdict.counts;
+  body += summaryBlock(report2.verdict.summary);
+  const counts = report2.verdict.counts;
   const countText = ["critical", "high", "medium", "low", "info"].filter((severity) => counts[severity] > 0).map((severity) => `${counts[severity]} ${severity}`).join(", ");
-  body += `Findings: ${report.verdict.findings.length === 0 ? "none" : countText}
+  body += `Findings: ${report2.verdict.findings.length === 0 ? "none" : countText}
 
 `;
   const footer = [
@@ -75586,7 +76118,7 @@ ${fence}
 
 ${footer}
 `;
-  const list = findingBullets(report.verdict.findings);
+  const list = findingBullets(report2.verdict.findings);
   if (list.length > 0) {
     const available = maxChars - body.length - frame.length - close.length - 80;
     const fullList = `${list.join("")}
@@ -75654,8 +76186,8 @@ function transparencyLogLine(log) {
   const when = Number.isNaN(date.getTime()) ? "" : `, integrated ${date.toISOString()}`;
   return `log https://search.sigstore.dev/?logIndex=${log.logIndex}${when}`;
 }
-function provenanceLines(report) {
-  const { provenance } = report;
+function provenanceLines(report2) {
+  const { provenance } = report2;
   const status = provenance.status.toUpperCase();
   if (provenance.status === "verified" && provenance.source) {
     const s3 = provenance.source;
@@ -75683,8 +76215,8 @@ function provenanceLines(report) {
   const why = provenance.problems.length > 0 ? `  ${provenance.problems.join("; ")}` : "";
   return row("Provenance", `${status}${why}`);
 }
-function rebuildLines(report) {
-  const { rebuild, source } = report;
+function rebuildLines(report2) {
+  const { rebuild, source } = report2;
   if (!rebuild) {
     return row("Rebuild", source ? "not run" : "not run (no source)");
   }
@@ -75723,10 +76255,10 @@ function rebuildLines(report) {
   }
   return out;
 }
-function filesLine(report) {
-  const { diff } = report;
+function filesLine(report2) {
+  const { diff } = report2;
   if (!diff) {
-    return row("Files", `${report.package.files} in the release; nothing to compare with`);
+    return row("Files", `${report2.package.files} in the release; nothing to compare with`);
   }
   const parts = [
     `${diff.identical} identical`,
@@ -75791,8 +76323,8 @@ function findingLines(finding, options) {
   }
   return out;
 }
-function formatReport(report, options = {}) {
-  const { package: pkg, verdict } = report;
+function formatReport(report2, options = {}) {
+  const { package: pkg, verdict } = report2;
   let out = `releaseproof check ${pkg.name}@${pkg.version}
 
 `;
@@ -75800,9 +76332,9 @@ function formatReport(report, options = {}) {
     "Package",
     `${pkg.name}@${pkg.version} (${new URL(pkg.registry).host}${pkg.origin === "staged" ? ", staged" : ""}), ${pkg.files} files, sha512 ${pkg.sha512.slice(0, 12)}\u2026`
   );
-  out += provenanceLines(report);
-  out += rebuildLines(report);
-  out += filesLine(report);
+  out += provenanceLines(report2);
+  out += rebuildLines(report2);
+  out += filesLine(report2);
   out += "\n";
   if (verdict.findings.length === 0) {
     out += "Findings     none\n";
@@ -75972,17 +76504,17 @@ function parseInputs(getInput2, context4) {
 }
 
 // src/report.ts
-function badgeVersion(report) {
+function badgeVersion(report2) {
   try {
-    return parseSpec(`${report.package.name}@${report.package.version}`).version;
+    return parseSpec(`${report2.package.name}@${report2.package.version}`).version;
   } catch {
     return void 0;
   }
 }
-function renderBadge(report) {
-  const version = badgeVersion(report);
+function renderBadge(report2) {
+  const version = badgeVersion(report2);
   const suffix = version ? ` ${version}` : "";
-  switch (report.verdict.status) {
+  switch (report2.verdict.status) {
     case "matches-source":
       return {
         schemaVersion: 1,
@@ -76009,9 +76541,9 @@ function renderBadge(report) {
 function renderToolErrorBadge() {
   return { schemaVersion: 1, label: "releaseproof", message: "error", color: "lightgrey" };
 }
-function issueTitle(report) {
-  const verdict = HEADINGS[report.verdict.status].replace(/^\S+\s/, "");
-  return `releaseproof: ${packageLabel(report) ?? UNNAMED_PACKAGE} ${verdict}`;
+function issueTitle(report2) {
+  const verdict = HEADINGS[report2.verdict.status].replace(/^\S+\s/, "");
+  return `releaseproof: ${packageLabel(report2) ?? UNNAMED_PACKAGE} ${verdict}`;
 }
 function renderToolErrorMarkdown(message, options = {}) {
   const body = `## ${HEADINGS["could-not-verify"]} \u2014 the check itself failed
@@ -76092,9 +76624,9 @@ async function runAction(io2) {
     }
     throw error2;
   }
-  let report;
+  let report2;
   try {
-    report = await io2.check({
+    report2 = await io2.check({
       spec: inputs.spec,
       stageId: inputs.stageId,
       rekor: inputs.rekor,
@@ -76131,35 +76663,35 @@ async function runAction(io2) {
     }
     throw error2;
   }
-  const text = formatReport(report);
-  io2.writeFile(inputs.reportPath, `${JSON.stringify(report, null, 2)}
+  const text = formatReport(report2);
+  io2.writeFile(inputs.reportPath, `${JSON.stringify(report2, null, 2)}
 `);
   if (inputs.badgePath) {
-    io2.writeFile(inputs.badgePath, `${JSON.stringify(renderBadge(report), null, 2)}
+    io2.writeFile(inputs.badgePath, `${JSON.stringify(renderBadge(report2), null, 2)}
 `);
   }
-  io2.setOutput("verdict", report.verdict.status);
-  io2.setOutput("exit-code", String(report.verdict.exitCode));
-  io2.setOutput("summary", report.verdict.summary);
-  io2.setOutput("findings", String(report.verdict.findings.length));
-  io2.setOutput("highest-severity", sortFindings(report.verdict.findings)[0]?.severity ?? "none");
+  io2.setOutput("verdict", report2.verdict.status);
+  io2.setOutput("exit-code", String(report2.verdict.exitCode));
+  io2.setOutput("summary", report2.verdict.summary);
+  io2.setOutput("findings", String(report2.verdict.findings.length));
+  io2.setOutput("highest-severity", sortFindings(report2.verdict.findings)[0]?.severity ?? "none");
   io2.setOutput("report-path", inputs.reportPath);
   io2.info(text);
-  const markdown = renderMarkdown(report, text, {
+  const markdown = renderMarkdown(report2, text, {
     runUrl: io2.context.runUrl,
     reportPath: inputs.reportPath
   });
   await io2.writeSummary(markdown);
-  if (inputs.createIssue && report.verdict.status !== "matches-source") {
+  if (inputs.createIssue && report2.verdict.status !== "matches-source") {
     await reportIssue(io2, {
       token: inputs.token,
-      title: issueTitle(report),
+      title: issueTitle(report2),
       body: markdown,
       labels: inputs.issueLabels
     });
   }
-  if (shouldFail(report.verdict.exitCode, inputs.failOn)) {
-    io2.setFailed(report.verdict.summary);
+  if (shouldFail(report2.verdict.exitCode, inputs.failOn)) {
+    io2.setFailed(report2.verdict.summary);
   }
 }
 

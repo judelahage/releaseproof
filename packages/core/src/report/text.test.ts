@@ -70,6 +70,46 @@ function report(overrides: Partial<CheckReport> = {}): CheckReport {
 }
 
 describe("formatReport", () => {
+  it("prints the risky lines of a changed file before the patches of file-changed", () => {
+    const text = formatReport(
+      report({
+        verdict: {
+          status: "differs-from-source",
+          exitCode: 1,
+          summary: "DIFFERS FROM SOURCE: files differ",
+          reasons: ["files differ"],
+          findings: [
+            {
+              id: "suspicious-code-added",
+              severity: "high",
+              title: "risky code added to lib/index.js: runs commands",
+              detail:
+                "line 42: child_process (runs commands). These lines are in the release but not in a clean build of the source.",
+              paths: ["lib/index.js"],
+            },
+            {
+              id: "file-changed",
+              severity: "high",
+              title: "1 file differ from the source",
+              detail: "The content is not what a clean build of the source produces.",
+              paths: ["lib/index.js"],
+              evidence: { patches: { "lib/index.js": "---\n+++\n@@ -1 +1,2 @@\n one\n+two\n" } },
+            },
+          ],
+          counts: { critical: 0, high: 2, medium: 0, low: 0, info: 0 },
+        },
+      }),
+    );
+    const pointer = text.indexOf("HIGH      suspicious-code-added");
+    const patch = text.indexOf("--- lib/index.js");
+    expect(pointer).toBeGreaterThan(-1);
+    expect(patch).toBeGreaterThan(pointer);
+    expect(text).toContain("            line 42: child_process (runs commands).");
+    // The path is in the title, so it is not listed a second time under that finding.
+    const ownLines = text.slice(pointer, text.indexOf("HIGH      file-changed"));
+    expect(ownLines).not.toMatch(/^ {14}lib\/index\.js$/m);
+  });
+
   it.each(["ok", "failed"] as const)("shows the image digest for a %s rebuild", (status) => {
     const imageDigest = `node@sha256:${"0123456789abcdef".repeat(4)}`;
     const input = report({

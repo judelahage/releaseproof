@@ -153,7 +153,7 @@ it however you like (GitHub Pages, a gist, an artifact) and point a shield at it
   trust root, with the certificate (not the build's own claim) as the source of truth.
 - Rebuilding a package from the certified commit in a hardened Docker container and
   comparing it with the release file by file.
-- 42 rules with graded severity ([docs/rules.md](./docs/rules.md)) and a verdict that fails
+- 43 rules with graded severity ([docs/rules.md](./docs/rules.md)) and a verdict that fails
   closed: a failed rebuild is "could not verify", never "safe".
 - Tested against real releases: 11 popular packages rebuild bit-for-bit, 0 false alarms
   ([results](./docs/real-world-results.md)).

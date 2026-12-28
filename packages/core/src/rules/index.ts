@@ -33,6 +33,7 @@ export function runRules(context: RuleContext, rules: Rule[] = ALL_RULES): Findi
   return sortFindings(rules.flatMap((rule) => rule(context)));
 }
 
+export * from "./added-code.js";
 export * from "./code.js";
 export * from "./files.js";
 export * from "./manifest.js";

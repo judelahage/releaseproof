@@ -80,13 +80,41 @@ Compared field by field against the rebuilt package.json; key order never counts
 | `obfuscated-code-added` | critical | Code (including scripts starting with `#!`) the source does not produce that shows obfuscation signals: hex-named identifiers (`_0x…`), many hex/unicode escapes, dynamic evaluation plus encoded payloads. | 
 | `file-type-changed` | critical | A file in the source is a link or directory in the release, or vice versa. |
 | `file-added` | high | Files in the release that a clean build does not produce. |
-| `file-changed` | high | Files whose content differs; a unified diff is attached for text files up to 1 MB. |
+| `file-changed` | high | Files whose content differs; a unified diff is attached for text files up to 1 MB. Files with a `suspicious-code-added` finding come first. |
+| `suspicious-code-added` | high | The lines a release added to a text file the source also produces contain one of the [risky patterns](#risky-patterns-in-added-lines) below. One finding per file, with the line numbers in the released file. It is listed before the other `high` findings. |
 | `binary-added` | high | Added files that are binary and not an image, font or similar asset. |
 | `minified-code-added` | high | Minified code the rebuild did not produce. |
 | `unexpected-path` | high / medium | `.github/`, `.vscode/`, `.idea/`, `.claude/`, `.cursor/`, `CLAUDE.md`-style files, `.git/`, `.yarnrc`, `.yarnrc.yml`, `.husky/`; credential-looking files at any depth: `.env` and `.env.*` (except `.env.example`, `.env.sample`, `.env.template`), `.npmrc`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa` / `id_dsa` / `id_ecdsa` / `id_ed25519` (and `*_sk` variants), `.git-credentials`, `.netrc`, `.ssh/`, `.aws/`, `.docker/config.json`, `.kube/`. Medium when the source produces them too. |
 | `file-missing` | medium | Files a clean build produces that the release lacks. |
 | `native-code-present` | info / medium | Native code identical to the source (info), or present with no rebuild to compare with (medium). |
 | `file-changed-whitespace` | low | Only line endings or trailing whitespace differ. |
+
+### Risky patterns in added lines
+
+`suspicious-code-added` reads the diff of every changed text file (except `package.json`,
+which the package.json rules explain) and looks only at what the release added. It does not
+decide anything: the file already differs, which is `file-changed`. It tells a reviewer which
+lines to read first when the diff is long or many files changed.
+
+| Pattern | Why it is listed | Counts when |
+| --- | --- | --- |
+| `child_process`, `execSync(` / `execFileSync(`, `spawn(` / `spawnSync(` | runs commands | always |
+| `eval(`, `new Function(`, `Function("…")`, `vm.runIn…` | runs strings as code | always |
+| `Buffer.from(…, "base64")`, `atob(` | decodes a payload | the same file also gained a pattern from the two rows above |
+| `process.env` | reads the environment | the same file also gained a network call |
+| `fetch(`, `http.request(` / `https.request(` / `.get(`, `net.connect(`, `dns.…` | talks to the network | the same file also gained `process.env` |
+| a `http(s)://` or `ws(s)://` URL | a new endpoint | its host appears nowhere in the rebuilt file |
+
+- A pattern counts when the added lines use it more often than the lines they replace, so an
+  edit on a line that already called `eval(` is not reported, also in a minified file that is
+  one long line.
+- Plain regular expressions, no parsing and no execution. At most 5,000 added lines are read
+  per file; the finding says so when more were added. A file too large for a line diff (over
+  1 MB) is compared as a whole, up to 8 MB, and reported without line numbers.
+- The finding shows the pattern's name from this table, or the host name, never text copied
+  from the package.
+- It is a pointer, not a scan result: code that does the same thing in another way is not
+  listed, and still differs from the source.
 
 ## Source rules
 
