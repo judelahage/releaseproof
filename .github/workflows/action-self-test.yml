@@ -1,8 +1,8 @@
 name: Action self-test
 
 # Runs the committed action bundle for real: rebuilds a known-good release in Docker on a
-# GitHub-hosted runner and expects MATCHES SOURCE. A second job runs it with rebuild "false" on
-# a macOS runner, which has no Docker: it must still verify the provenance, and must report
+# GitHub-hosted runner and expects MATCHES SOURCE. A second job runs it with rebuild "false" and
+# with Docker out of reach: it must still verify the provenance, and must report
 # could-not-verify, never a match. Never runs on pull_request_target.
 on:
   push:
@@ -53,16 +53,25 @@ jobs:
 
   no-rebuild:
     name: releaseproof action without Docker (rebuild false)
-    # GitHub's macOS runners have no Docker, which is the case the input exists for.
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # No Docker is the case the input exists for. This runner has Docker, so every docker
+      # command in this job is pointed at a socket that does not exist. (A macOS runner has no
+      # Docker at all, but a job can wait a long time for one.)
+      DOCKER_HOST: unix:///var/run/releaseproof-no-docker.sock
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Show whether this runner has Docker
-        run: command -v docker || echo "no docker on PATH"
+      - name: Make sure Docker cannot be reached from this job
+        run: |
+          if docker info >/dev/null 2>&1; then
+            echo "::error::Docker answers, so this job would not prove anything"
+            exit 1
+          fi
+          echo "Docker is out of reach: $DOCKER_HOST"
 
       - name: Check provenance and rules only
         id: check
