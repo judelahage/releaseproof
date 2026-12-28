@@ -52,6 +52,15 @@ describe("releaseproof CLI", () => {
     expect(help).toContain("--patch-lines <n>");
   });
 
+  it("offers --workflow and --ref with what a mismatch means", () => {
+    const check = createProgram().commands.find((command) => command.name() === "check");
+    const help = check?.helpInformation().replace(/\s+/g, " ");
+    expect(help).toContain("--workflow <path>");
+    expect(help).toContain("another one is a critical finding");
+    expect(help).toContain("--ref <pattern>");
+    expect(help).toContain("another one is a high finding");
+  });
+
   it("documents every check option in README.md", () => {
     const check = createProgram().commands.find((command) => command.name() === "check");
     if (!check) throw new Error("check command is missing");

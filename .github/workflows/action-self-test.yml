@@ -30,6 +30,9 @@ jobs:
           # The action defaults "repo" to this repository; sigstore is built elsewhere.
           repo: https://github.com/sigstore/sigstore-js
           commit: ""
+          # What the provenance of sigstore@5.0.0 certifies; anything else would be a finding.
+          workflow: .github/workflows/release.yml
+          ref: refs/heads/main
           node: "22"
           report-path: releaseproof-report.json
 

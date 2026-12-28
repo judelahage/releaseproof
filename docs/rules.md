@@ -23,7 +23,11 @@ whose attestations the registry hides until approval, that provenance may come f
 Rekor transparency log, and then only from an entry built from `--repo`. If there is no
 verified provenance, `--repo` and `--commit` name it, and the verdict says the source was
 "named by you, not certified by provenance". With verified provenance, `--repo` is an
-expectation: a release built from any other repository is `critical`.
+expectation: a release built from any other repository is `critical`. `--workflow` and
+`--ref` narrow it further, to one workflow file and to the refs you release from. All three
+are compared with the certificate, never with what the build job says about itself. Without
+verified provenance `--workflow` and `--ref` cannot be checked, and a `provenance-note` says
+so.
 
 ## Severities
 
@@ -40,16 +44,18 @@ expectation: a release built from any other repository is `critical`.
 | `provenance-invalid` | critical | An attestation exists but fails verification (signature, subject digest, certificate checks). |
 | `provenance-claim-mismatch` | critical | The SLSA predicate (written by the build job from environment variables) disagrees with the Fulcio certificate (issued from GitHub's OIDC token) on repository, commit, ref, workflow, trigger, run or builder. |
 | `provenance-repository-unexpected` | critical | The certified repository is not the one given with `--repo`. |
+| `provenance-workflow-unexpected` | critical | The certified workflow file is not the one given with `--workflow` (for example a `sneaky.yml` added next to `release.yml`). The path is compared exactly, case included. |
 | `provenance-repository-differs-from-manifest` | high | The certified repository is not the `repository` field of package.json. |
 | `provenance-trigger-unusual` | high | The release workflow ran on an event other than push, release, workflow_dispatch, create or schedule (for example `pull_request_target`). |
 | `provenance-ref-unusual` | high | The build ref is not a branch or a tag (for example `refs/pull/…`). |
+| `provenance-ref-unexpected` | high | The certified build ref does not match `--ref`, a full ref or a pattern such as `refs/tags/v*` (`*` matches inside a path segment, `**` across them). |
 | `publish-attestation-invalid` | high | The registry's own publish attestation does not verify. |
 | `provenance-unsupported` | medium | Provenance exists but is not GitHub Actions / SLSA v1. |
 | `provenance-missing` | medium | The registry has no attestations for the version. |
 | `provenance-signer-outside-repository` | medium | The signing workflow lives in another repository (shared reusable release workflows). |
 | `provenance-runner-self-hosted` | low | Built on a self-hosted runner. |
 | `publish-attestation-missing` | low | Provenance verifies but there is no registry publish attestation. Not reported for staged versions, which get one on approval. |
-| `provenance-note` | info | Warnings from verification, such as ignored unknown attestation types. |
+| `provenance-note` | info | Warnings from verification, such as ignored unknown attestation types, and a `--workflow` or `--ref` that could not be checked because the provenance did not verify. |
 
 ## package.json rules
 

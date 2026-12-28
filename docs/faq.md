@@ -112,6 +112,41 @@ provenance and no `--commit`, still ends in `COULD NOT VERIFY`.
 
 ---
 
+## How do I make sure a release came from my release workflow (`--workflow`, `--ref`)?
+
+`--repo` says which repository a release must come from. That still leaves a gap: anyone who
+can push to the repository, or get a pull request merged, can add a second workflow file,
+start it by hand and publish from it. The release then has valid provenance from the right
+repository.
+
+`--workflow` and `--ref` close that gap by naming the workflow file and the ref you release
+from:
+
+```bash
+npx releaseproof check @myorg/pkg@1.2.3 \
+  --repo https://github.com/myorg/pkg \
+  --workflow .github/workflows/release.yml \
+  --ref "refs/tags/v*"
+```
+
+- `--workflow` is the path of the workflow file in the repository. It is compared exactly,
+  case included. A release built by another file is the critical finding
+  `provenance-workflow-unexpected`, and the verdict is DIFFERS FROM SOURCE even when every
+  file matches.
+- `--ref` is a full ref such as `refs/heads/main`, or a pattern: `*` matches inside one path
+  segment (`refs/tags/v*`), `**` across segments (`refs/heads/release/**`). A ref that does
+  not match is the high finding `provenance-ref-unexpected`.
+- Both are compared with the certificate GitHub issued for the build, never with what the
+  build job says about itself.
+- Without verified provenance there is nothing to compare with. A note in the findings says
+  that the option could not be checked; it is never counted as met.
+- A value that could never match (an absolute path, a path with `..`, a branch name without
+  `refs/`) is a usage error with exit code `2`.
+
+In the GitHub Action the inputs are `workflow` and `ref`.
+
+---
+
 ## Why is Docker required, and what exactly runs inside the containers?
 
 The rebuild has to run the project's own install and build steps, which means running code

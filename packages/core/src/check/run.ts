@@ -16,6 +16,7 @@ import {
 } from "../rebuild/run.js";
 import { type SourceRef, sourceFromProvenance, validateSource } from "../rebuild/source.js";
 import { parseSpec } from "../registry/spec.js";
+import { parseExpectedRef, parseExpectedWorkflow } from "../rules/expectations.js";
 import { normalizeGithubRepository } from "../rules/repository.js";
 import { buildVerdict, type Verdict } from "../verdict/verdict.js";
 
@@ -31,6 +32,16 @@ export interface CheckOptions {
   /** Expected repository; also the rebuild source together with `commit` when provenance is missing. */
   repository?: string | undefined;
   commit?: string | undefined;
+  /**
+   * Workflow file the release must have been built by, e.g. `.github/workflows/release.yml`.
+   * Compared with the certificate; another workflow is a critical finding.
+   */
+  workflow?: string | undefined;
+  /**
+   * Ref the release must have been built from, or a pattern for it, e.g. `refs/heads/main` or
+   * `refs/tags/v*`. Compared with the certificate; another ref is a high finding.
+   */
+  ref?: string | undefined;
   image?: string | undefined;
   nodeMajor?: number | undefined;
   buildCommand?: string | undefined;
@@ -259,6 +270,9 @@ export async function runCheck(
       `--repo must be a GitHub repository such as https://github.com/owner/repo or owner/repo, got "${options.repository}"`,
     );
   }
+  // Usage errors: a value that could never equal a certified path or ref.
+  const expectedWorkflow = parseExpectedWorkflow(options.workflow);
+  const expectedRef = parseExpectedRef(options.ref);
   const started = Date.now();
   const log = options.log ?? (() => {});
   const registryOptions = {
@@ -367,7 +381,11 @@ export async function runCheck(
     release,
     rebuilt,
     diff,
-    expectations: { repository: options.repository },
+    expectations: {
+      repository: options.repository,
+      workflow: expectedWorkflow,
+      ref: expectedRef,
+    },
   });
 
   return {

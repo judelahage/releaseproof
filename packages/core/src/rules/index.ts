@@ -34,6 +34,7 @@ export function runRules(context: RuleContext, rules: Rule[] = ALL_RULES): Findi
 }
 
 export * from "./code.js";
+export * from "./expectations.js";
 export * from "./files.js";
 export * from "./manifest.js";
 export * from "./provenance.js";

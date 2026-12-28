@@ -78,7 +78,10 @@ verified entry from `--repo` is there, the source is certified and `--commit` is
 fallback (`--no-rekor` skips the lookup).
 
 Options: `--repo <url>` (the repository you expect; with `--commit <sha>` it is the source
-to rebuild from when there is no provenance), `--registry <url>` to select the registry
+to rebuild from when there is no provenance), `--workflow <path>` and `--ref <pattern>` to
+also say which workflow file and which ref the release must come from (for example
+`.github/workflows/release.yml` and `refs/tags/v*`; another workflow is a critical finding,
+another ref a high one), `--registry <url>` to select the registry
 (default `https://registry.npmjs.org/`), `--token <token>` to provide a registry token
 (default: the `.npmrc` line for the registry's host; `NPM_TOKEN` and `NODE_AUTH_TOKEN` are
 only sent to `registry.npmjs.org`), `--node <major>` / `--image <image>` /
@@ -153,7 +156,7 @@ it however you like (GitHub Pages, a gist, an artifact) and point a shield at it
   trust root, with the certificate (not the build's own claim) as the source of truth.
 - Rebuilding a package from the certified commit in a hardened Docker container and
   comparing it with the release file by file.
-- 42 rules with graded severity ([docs/rules.md](./docs/rules.md)) and a verdict that fails
+- 44 rules with graded severity ([docs/rules.md](./docs/rules.md)) and a verdict that fails
   closed: a failed rebuild is "could not verify", never "safe".
 - Tested against real releases: 11 popular packages rebuild bit-for-bit, 0 false alarms
   ([results](./docs/real-world-results.md)).

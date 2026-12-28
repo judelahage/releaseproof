@@ -74398,6 +74398,69 @@ function sourceFromProvenance(provenance) {
   return validateSource({ repository, commit, ref, workflowPath, verified: true });
 }
 
+// ../packages/core/src/rules/expectations.ts
+var WORKFLOW_PATH_RE = /^\.github\/workflows\/[^/\\\s]+\.ya?ml$/u;
+var REF_PATTERN_RE = /^refs\/[^\s~^:?[\\\p{Cc}]+$/u;
+var MAX_REF_PATTERN_LENGTH = 255;
+function parseExpectedWorkflow(value, inputName = "--workflow") {
+  if (value === void 0) {
+    return void 0;
+  }
+  const workflow = value.trim().replace(/^\.\//, "");
+  if (!WORKFLOW_PATH_RE.test(workflow) || workflow.split("/").includes("..")) {
+    throw new ToolError(
+      `${inputName} must be the path of a workflow file in the repository, such as .github/workflows/release.yml, got ${JSON.stringify(value)}`
+    );
+  }
+  return workflow;
+}
+function parseExpectedRef(value, inputName = "--ref") {
+  if (value === void 0) {
+    return void 0;
+  }
+  const ref = value.trim();
+  if (ref.length > MAX_REF_PATTERN_LENGTH || !REF_PATTERN_RE.test(ref) || ref.includes("..") || ref.includes("//") || ref.includes("***") || ref.endsWith("/")) {
+    throw new ToolError(
+      `${inputName} must be a full ref or a pattern for one, such as refs/heads/main or refs/tags/v*, got ${JSON.stringify(value)}`
+    );
+  }
+  return ref;
+}
+function tokenize2(pattern) {
+  const tokens = [];
+  for (const part of pattern.split(/(\*\*|\*)/)) {
+    if (part === "**") {
+      tokens.push({ star: "any" });
+    } else if (part === "*") {
+      tokens.push({ star: "segment" });
+    } else if (part !== "") {
+      tokens.push({ literal: part });
+    }
+  }
+  return tokens;
+}
+function refMatches(pattern, ref) {
+  let reached = new Array(ref.length + 1).fill(false);
+  reached[0] = true;
+  for (const token of tokenize2(pattern)) {
+    const next = new Array(ref.length + 1).fill(false);
+    if ("literal" in token) {
+      for (let i2 = 0; i2 + token.literal.length <= ref.length; i2 += 1) {
+        if (reached[i2] && ref.startsWith(token.literal, i2)) {
+          next[i2 + token.literal.length] = true;
+        }
+      }
+    } else {
+      for (let i2 = 0; i2 <= ref.length; i2 += 1) {
+        const extended = i2 > 0 && next[i2 - 1] === true && (token.star === "any" || ref[i2 - 1] !== "/");
+        next[i2] = reached[i2] === true || extended;
+      }
+    }
+    reached = next;
+  }
+  return reached[ref.length] === true;
+}
+
 // ../packages/core/src/exit-code.ts
 var ExitCode2 = {
   Match: 0,
@@ -75095,6 +75158,38 @@ function provenanceRules(context4) {
       });
     }
   }
+  const { workflow: expectedWorkflow, ref: expectedRef } = context4.expectations;
+  const verifiedSource = provenance.status === "verified" ? provenance.source : void 0;
+  if (verifiedSource) {
+    if (expectedWorkflow !== void 0 && verifiedSource.workflowPath !== expectedWorkflow) {
+      findings.push({
+        id: "provenance-workflow-unexpected",
+        severity: "critical",
+        title: `built by ${verifiedSource.workflowPath ?? "a workflow the certificate does not name"}, not the workflow you expected`,
+        detail: `You expected ${expectedWorkflow}. Anyone who can push to the repository can add a workflow and publish from it with valid provenance, so a release built by another workflow did not go through your release process.`,
+        evidence: { certified: verifiedSource.workflowPath, expected: expectedWorkflow }
+      });
+    }
+    if (expectedRef !== void 0 && !refMatches(expectedRef, verifiedSource.ref)) {
+      findings.push({
+        id: "provenance-ref-unexpected",
+        severity: "high",
+        title: `built from ref ${verifiedSource.ref}, not the ref you expected`,
+        detail: `You expected a ref matching ${expectedRef}. A release from another branch or tag did not come from where you release.`,
+        evidence: { certified: verifiedSource.ref, expected: expectedRef }
+      });
+    }
+  } else {
+    for (const [option, expected] of [
+      ["--workflow", expectedWorkflow],
+      ["--ref", expectedRef]
+    ]) {
+      if (expected !== void 0) {
+        const note = `${option} ${expected} could not be checked: provenance is ${provenance.status}`;
+        findings.push({ id: "provenance-note", severity: "info", title: note, detail: note });
+      }
+    }
+  }
   if (provenance.signerOutsideRepository) {
     findings.push({
       id: "provenance-signer-outside-repository",
@@ -75385,6 +75480,8 @@ async function runCheck(options, deps = defaultDeps) {
       `--repo must be a GitHub repository such as https://github.com/owner/repo or owner/repo, got "${options.repository}"`
     );
   }
+  const expectedWorkflow = parseExpectedWorkflow(options.workflow);
+  const expectedRef = parseExpectedRef(options.ref);
   const started = Date.now();
   const log = options.log ?? (() => {
   });
@@ -75485,7 +75582,11 @@ async function runCheck(options, deps = defaultDeps) {
     release,
     rebuilt,
     diff,
-    expectations: { repository: options.repository }
+    expectations: {
+      repository: options.repository,
+      workflow: expectedWorkflow,
+      ref: expectedRef
+    }
   });
   return {
     reportVersion: REPORT_VERSION,
@@ -75928,6 +76029,10 @@ function parseInputs(getInput2, context4) {
   if (commitInput && !/^[0-9a-f]{40}$/.test(commitInput)) {
     throw new ToolError(`Input "commit" must be a full 40-character SHA, got "${commitInput}"`);
   }
+  const workflowInput = getInput2("workflow").trim();
+  const workflow = workflowInput === "" ? void 0 : parseExpectedWorkflow(workflowInput, 'Input "workflow"');
+  const refInput = getInput2("ref").trim();
+  const ref = refInput === "" ? void 0 : parseExpectedRef(refInput, 'Input "ref"');
   const nodeMajor = parseNodeMajorOption(getInput2("node"), 'Input "node"');
   const memoryInput = parseMemoryLimit(getInput2("memory"), 'Input "memory"');
   const imageInput = getInput2("image");
@@ -75957,6 +76062,8 @@ function parseInputs(getInput2, context4) {
     rekor: rekorInput === "true",
     repository: repoInput || void 0,
     commit: commitInput || void 0,
+    workflow,
+    ref,
     registry: getInput2("registry").trim() || void 0,
     nodeMajor,
     image: imageInput === "" ? void 0 : validateImageReference(imageInput, 'Input "image"'),
@@ -76101,6 +76208,8 @@ async function runAction(io2) {
       registry: inputs.registry,
       repository: inputs.repository,
       commit: inputs.commit,
+      workflow: inputs.workflow,
+      ref: inputs.ref,
       nodeMajor: inputs.nodeMajor,
       image: inputs.image,
       buildCommand: inputs.buildCommand,

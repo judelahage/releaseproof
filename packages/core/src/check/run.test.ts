@@ -311,6 +311,86 @@ describe("runCheck", () => {
   });
 });
 
+describe("runCheck with --workflow and --ref (#241)", () => {
+  const spec = "@releaseproof/fixture@1.0.0";
+
+  it("matches when the release was built by the expected workflow from an expected ref", async () => {
+    const deps = depsFor({ release: "clean" });
+    const report = await runCheck(
+      { spec, workflow: "./.github/workflows/release.yml", ref: "refs/tags/v*" },
+      deps,
+    );
+    expect(report.verdict.status).toBe("matches-source");
+    expect(report.verdict.findings).toEqual([]);
+  });
+
+  it("differs from source when another workflow built it, although every file matches", async () => {
+    const provenance = verifiedProvenance();
+    if (provenance.source) {
+      provenance.source.workflowPath = ".github/workflows/sneaky.yml";
+    }
+    const report = await runCheck(
+      { spec, workflow: ".github/workflows/release.yml" },
+      depsFor({ release: "clean", provenance }),
+    );
+    expect(report.diff?.matches).toBe(true);
+    expect(report.verdict.status).toBe("differs-from-source");
+    expect(report.verdict.exitCode).toBe(1);
+    expect(report.verdict.findings).toHaveLength(1);
+    expect(report.verdict.findings[0]).toMatchObject({
+      id: "provenance-workflow-unexpected",
+      severity: "critical",
+      title: "built by .github/workflows/sneaky.yml, not the workflow you expected",
+    });
+    expect(report.verdict.findings[0]?.detail).toContain(".github/workflows/release.yml");
+  });
+
+  it("differs from source when the ref does not match", async () => {
+    const report = await runCheck({ spec, ref: "refs/heads/main" }, depsFor({ release: "clean" }));
+    expect(report.verdict.status).toBe("differs-from-source");
+    expect(report.verdict.findings.map((finding) => `${finding.severity}:${finding.id}`)).toEqual([
+      "high:provenance-ref-unexpected",
+    ]);
+  });
+
+  it("notes that they could not be checked without provenance, and never counts them as met", async () => {
+    const report = await runCheck(
+      {
+        spec,
+        repository: FIXTURE_REPOSITORY,
+        commit: "a".repeat(40),
+        workflow: ".github/workflows/release.yml",
+        ref: "refs/tags/v*",
+      },
+      depsFor({ release: "clean", provenance: missing }),
+    );
+    const notes = report.verdict.findings.filter((finding) => finding.id === "provenance-note");
+    expect(notes.map((note) => note.title)).toEqual([
+      "--workflow .github/workflows/release.yml could not be checked: provenance is missing",
+      "--ref refs/tags/v* could not be checked: provenance is missing",
+    ]);
+    expect(report.source?.verified).toBe(false);
+    expect(report.verdict.summary).toContain("named by you, not certified by provenance");
+  });
+
+  it.each([
+    [{ workflow: "" }, /--workflow must be the path of a workflow file/],
+    [{ workflow: "/etc/passwd" }, /--workflow must be the path of a workflow file/],
+    [{ workflow: "../.github/workflows/release.yml" }, /--workflow must be the path/],
+    [{ ref: "" }, /--ref must be a full ref or a pattern/],
+    [{ ref: "main" }, /--ref must be a full ref or a pattern/],
+  ])("rejects %j before fetching anything", async (extra, message) => {
+    const deps = depsFor({ release: "clean" });
+    const fetchPublished = vi.fn(deps.fetchPublished);
+    const error = await runCheck({ spec, ...extra }, { ...deps, fetchPublished }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(ToolError);
+    expect((error as Error).message).toMatch(message);
+    expect(fetchPublished).not.toHaveBeenCalled();
+  });
+});
+
 describe("runCheck with a staged version", () => {
   const stageId = "123e4567-e89b-12d3-a456-426614174000";
 

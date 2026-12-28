@@ -21,6 +21,8 @@ export interface CheckCommandOptions {
   token?: string | undefined;
   repo?: string | undefined;
   commit?: string | undefined;
+  workflow?: string | undefined;
+  ref?: string | undefined;
   image?: string | undefined;
   node?: string | undefined;
   buildCommand?: string | undefined;
@@ -157,6 +159,8 @@ export async function runCheckCommand(
       token: options.token,
       repository: options.repo,
       commit: options.commit,
+      workflow: options.workflow,
+      ref: options.ref,
       image: options.image === undefined ? undefined : validateImageReference(options.image),
       nodeMajor: parseNodeMajorOption(options.node),
       buildCommand: options.buildCommand,

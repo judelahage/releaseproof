@@ -283,6 +283,27 @@ describe("runAction", () => {
     expect(byDefault.io.failures).toHaveLength(1);
   });
 
+  it("passes the expected workflow and ref to the check", async () => {
+    const check = vi.fn(async () => reportWith("matches-source", 0));
+    const { actionIo } = fakeIo(
+      { workflow: ".github/workflows/release.yml", ref: "refs/tags/v*" },
+      check,
+    );
+    await runAction(actionIo);
+    expect(check.mock.calls[0]).toMatchObject([
+      { workflow: ".github/workflows/release.yml", ref: "refs/tags/v*" },
+    ]);
+  });
+
+  it("stops before the check on a workflow input that could never match", async () => {
+    const check = vi.fn(async () => reportWith("matches-source", 0));
+    const { io, actionIo } = fakeIo({ workflow: "release.yml" }, check);
+    await runAction(actionIo);
+    expect(check).not.toHaveBeenCalled();
+    expect(io.failures).toHaveLength(1);
+    expect(io.failures[0]).toContain('Input "workflow" must be the path of a workflow file');
+  });
+
   it.each(["never", "differs"] as const)(
     "fails the job on a tool error even when fail-on is %j, while still setting outputs",
     async (failOn) => {

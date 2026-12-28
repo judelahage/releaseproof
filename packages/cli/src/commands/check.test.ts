@@ -282,6 +282,42 @@ describe("runCheckCommand with --memory", () => {
   });
 });
 
+describe("runCheckCommand with --workflow and --ref", () => {
+  it("passes both on as given", async () => {
+    const runCheck = vi.fn(async (_options: CheckOptions) => fakeReport(0));
+    await runCheckCommand(
+      "x@1.0.0",
+      { workflow: ".github/workflows/release.yml", ref: "refs/tags/v*" },
+      io().io,
+      { runCheck },
+    );
+    await runCheckCommand("x@1.0.0", {}, io().io, { runCheck });
+    expect(runCheck.mock.calls[0]?.[0]).toMatchObject({
+      workflow: ".github/workflows/release.yml",
+      ref: "refs/tags/v*",
+    });
+    expect(runCheck.mock.calls[1]?.[0].workflow).toBeUndefined();
+    expect(runCheck.mock.calls[1]?.[0].ref).toBeUndefined();
+  });
+
+  it.each([
+    [{ workflow: "" }, "--workflow must be the path of a workflow file"],
+    [{ workflow: "/abs/release.yml" }, "--workflow must be the path of a workflow file"],
+    [{ workflow: ".github/workflows/../x.yml" }, "--workflow must be the path of a workflow file"],
+    [{ ref: "main" }, "--ref must be a full ref or a pattern for one"],
+  ])("is a usage error with exit code 2 for %j, without any request", async (extra, message) => {
+    // The real check: the value is refused before the registry is asked.
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const { out, err, io: streams } = io();
+    const code = await runCheckCommand("x@1.0.0", { ...extra, quiet: true }, streams);
+    expect(code).toBe(2);
+    expect(err.join("")).toContain(`error: ${message}`);
+    expect(out).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+});
+
 describe("runCheckCommand with --token", () => {
   const warning =
     "warning: --token is visible in shell history and process lists; prefer npm login (.npmrc), or NPM_TOKEN for registry.npmjs.org\n";

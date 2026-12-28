@@ -5,6 +5,7 @@ import type { ReleaseArtifact } from "../fetch/types.js";
 import type { ProvenanceResult } from "../provenance/types.js";
 import type { RebuildResult } from "../rebuild/run.js";
 import type { SourceRef } from "../rebuild/source.js";
+import type { Expectations } from "../rules/expectations.js";
 import { runRules } from "../rules/index.js";
 import { countBySeverity, type Finding, type Severity } from "../rules/types.js";
 
@@ -35,7 +36,7 @@ export interface VerdictInput {
   release: TarballContents;
   rebuilt: TarballContents | undefined;
   diff: DiffResult | undefined;
-  expectations: { repository?: string | undefined };
+  expectations: Expectations;
 }
 
 const BLOCKING: Severity[] = ["critical", "high"];
