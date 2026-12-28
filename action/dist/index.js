@@ -73412,6 +73412,7 @@ function dockerRunArgs(spec) {
     ...spec.argv
   ];
 }
+var WITHOUT_DOCKER = 'Without Docker, --no-rebuild (rebuild: "false" in the Action) still verifies provenance and runs the rules that need no rebuild.';
 function createDockerClient(options = {}) {
   const binary = options.binary ?? "docker";
   async function docker(args, timeoutMs = 12e4) {
@@ -73440,7 +73441,8 @@ function createDockerClient(options = {}) {
         )) {
           advice = "Docker is installed but not running: start Docker Desktop (or the docker service) and try again";
         }
-        throw new ToolError(`${advice}: ${detail}`, { cause: error2 });
+        throw new ToolError(`${advice}: ${detail}
+${WITHOUT_DOCKER}`, { cause: error2 });
       }
     },
     async pull(image) {
@@ -75213,7 +75215,11 @@ function buildVerdict(input) {
   if (release.entries.size === 0) {
     reasons.push(`the release tarball could not be read: ${release.problems.join("; ")}`);
   }
-  if (!source) {
+  if (input.rebuildSkipped) {
+    reasons.push(
+      `the rebuild was skipped (--no-rebuild): provenance is ${provenance.status}, and the files were not compared with the source`
+    );
+  } else if (!source) {
     reasons.push(
       `no source to rebuild from: provenance is ${provenance.status}${provenance.problems.length > 0 ? ` (${provenance.problems.join("; ")})` : ""} and no --repo/--commit was given`
     );
@@ -75446,7 +75452,10 @@ async function runCheck(options, deps = defaultDeps) {
   let rebuilt;
   let diff;
   let rebuildDurationMs = 0;
-  if (source) {
+  const skipRebuild = options.rebuild === false;
+  if (skipRebuild) {
+    log("not rebuilding: --no-rebuild");
+  } else if (source) {
     log(`rebuilding from ${source.repository}@${source.commit.slice(0, 7)}`);
     const rebuildStarted = Date.now();
     rebuild = await deps.rebuildPackage(
@@ -75485,6 +75494,7 @@ async function runCheck(options, deps = defaultDeps) {
     release,
     rebuilt,
     diff,
+    rebuildSkipped: skipRebuild,
     expectations: { repository: options.repository }
   });
   return {
@@ -75500,7 +75510,7 @@ async function runCheck(options, deps = defaultDeps) {
     },
     provenance,
     source,
-    rebuild: rebuild ? rebuildReport(rebuild, rebuildDurationMs, options.keepVolume) : void 0,
+    rebuild: skipRebuild ? { status: "skipped", stages: [], durationMs: 0 } : rebuild ? rebuildReport(rebuild, rebuildDurationMs, options.keepVolume) : void 0,
     diff: diff ? diffReport(diff) : void 0,
     verdict,
     durationMs: Date.now() - started
@@ -75687,6 +75697,9 @@ function rebuildLines(report) {
   const { rebuild, source } = report;
   if (!rebuild) {
     return row("Rebuild", source ? "not run" : "not run (no source)");
+  }
+  if (rebuild.status === "skipped") {
+    return row("Rebuild", "not run (--no-rebuild)");
   }
   const digestLine = rebuild.imageDigest ? cont(
     `image digest ${rebuild.imageDigest.replace(/(sha256:[a-f0-9]{16})[a-f0-9]{48}$/i, "$1\u2026")}`
@@ -75899,6 +75912,20 @@ function parseInputs(getInput2, context4) {
   if (!["true", "false"].includes(rekorInput)) {
     throw new ToolError(`Input "rekor" must be true or false, got "${rekorInput}"`);
   }
+  const rebuildInput = getInput2("rebuild").trim().toLowerCase() || "true";
+  if (!["true", "false"].includes(rebuildInput)) {
+    throw new ToolError(`Input "rebuild" must be true or false, got "${rebuildInput}"`);
+  }
+  if (rebuildInput === "false") {
+    const given = ["node", "image", "build-command", "memory"].filter(
+      (name2) => getInput2(name2).trim() !== ""
+    );
+    if (given.length > 0) {
+      throw new ToolError(
+        `Input "rebuild" is false, so ${given.map((name2) => `"${name2}"`).join(", ")} must be empty: ${given.length === 1 ? "that input only configures" : "those inputs only configure"} the rebuild`
+      );
+    }
+  }
   const manifest = readWorkspaceManifest(context4.workspace);
   const packageInput = getInput2("package").trim();
   const versionInput = getInput2("version").trim();
@@ -75955,6 +75982,7 @@ function parseInputs(getInput2, context4) {
     spec,
     stageId: stageInput || void 0,
     rekor: rekorInput === "true",
+    rebuild: rebuildInput === "true",
     repository: repoInput || void 0,
     commit: commitInput || void 0,
     registry: getInput2("registry").trim() || void 0,
@@ -76098,6 +76126,7 @@ async function runAction(io2) {
       spec: inputs.spec,
       stageId: inputs.stageId,
       rekor: inputs.rekor,
+      rebuild: inputs.rebuild,
       registry: inputs.registry,
       repository: inputs.repository,
       commit: inputs.commit,

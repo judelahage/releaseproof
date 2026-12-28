@@ -134,6 +134,7 @@ export async function runAction(io: ActionIo): Promise<void> {
       spec: inputs.spec,
       stageId: inputs.stageId,
       rekor: inputs.rekor,
+      rebuild: inputs.rebuild,
       registry: inputs.registry,
       repository: inputs.repository,
       commit: inputs.commit,

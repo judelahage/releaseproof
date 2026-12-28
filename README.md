@@ -70,6 +70,12 @@ Verdict: MATCHES SOURCE: 9 files identical to a clean build of sigstore/sigstore
 Exit codes: `0` matches source, `1` differs from source, `2` could not verify (or a tool
 error). "Could not verify" is never "safe".
 
+No Docker at hand? `npx releaseproof check sigstore@5.0.0 --no-rebuild` still verifies the
+provenance and runs the rules that need no rebuild (install scripts, native code, unexpected
+files, a provenance that names the wrong repository). Nothing is compared with the source, so
+its verdict is always COULD NOT VERIFY with exit code `2`: a first look, not a check. See the
+[FAQ](./docs/faq.md#can-i-run-a-check-without-docker---no-rebuild).
+
 Staged, not yet approved versions: `node packages/cli/dist/index.js check --stage <id>
 --repo <url> --commit <sha>` (the stage id from `npm stage list`; needs your npm token in
 `NPM_TOKEN` or `.npmrc`). The registry hides a staged version's provenance until approval,
@@ -89,7 +95,9 @@ without the run link), `--report <path>` to also write the JSON report to a file
 parent directories are created; fields are described in [docs/json-report.md](./docs/json-report.md)),
 `--patch-lines <n>` to choose how many diff lines to show per changed file in the text report
 (default `40`; `0` for none), `--offline` to skip refreshing the Sigstore trust root, `--quiet` to suppress progress on
-stderr, `--keep-volume` to inspect the build afterwards. Every rule and severity is
+stderr, `--keep-volume` to inspect the build afterwards, `--no-rebuild` to skip the rebuild
+(no Docker needed; the verdict is then always COULD NOT VERIFY, and the options that configure
+the rebuild are refused). Every rule and severity is
 documented in [docs/rules.md](./docs/rules.md).
 
 `--offline` is **not a no-network mode**: only the Sigstore trust root prefers its cache over
@@ -97,7 +105,7 @@ refreshing, and even it is fetched when the cache is missing or expired. Registr
 and staged Rekor lookups can still use network; `--no-rekor` skips only that lookup.
 See [network access](./docs/faq.md#does---offline-disable-all-network-access) for details.
 
-Requirements: Node 22.12+, Docker. No account, no API key, no telemetry.
+Requirements: Node 22.12+, and Docker for the rebuild. No account, no API key, no telemetry.
 
 Questions after a first run, such as why a package reports COULD NOT VERIFY or how to check a
 staged version, are answered in the [FAQ](./docs/faq.md).

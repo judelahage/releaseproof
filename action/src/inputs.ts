@@ -16,6 +16,8 @@ export interface ActionInputs {
   spec: string | undefined;
   stageId: string | undefined;
   rekor: boolean;
+  /** False skips the rebuild: provenance and rules only, no Docker, never a match. */
+  rebuild: boolean;
   repository: string | undefined;
   commit: string | undefined;
   registry: string | undefined;
@@ -88,6 +90,21 @@ export function parseInputs(getInput: GetInput, context: ActionContext): ActionI
   if (!["true", "false"].includes(rekorInput)) {
     throw new ToolError(`Input "rekor" must be true or false, got "${rekorInput}"`);
   }
+  const rebuildInput = getInput("rebuild").trim().toLowerCase() || "true";
+  if (!["true", "false"].includes(rebuildInput)) {
+    throw new ToolError(`Input "rebuild" must be true or false, got "${rebuildInput}"`);
+  }
+  if (rebuildInput === "false") {
+    // An input that only configures the rebuild can do nothing here: a mistake, not a no-op.
+    const given = ["node", "image", "build-command", "memory"].filter(
+      (name) => getInput(name).trim() !== "",
+    );
+    if (given.length > 0) {
+      throw new ToolError(
+        `Input "rebuild" is false, so ${given.map((name) => `"${name}"`).join(", ")} must be empty: ${given.length === 1 ? "that input only configures" : "those inputs only configure"} the rebuild`,
+      );
+    }
+  }
   const manifest = readWorkspaceManifest(context.workspace);
   const packageInput = getInput("package").trim();
   const versionInput = getInput("version").trim();
@@ -157,6 +174,7 @@ export function parseInputs(getInput: GetInput, context: ActionContext): ActionI
     spec,
     stageId: stageInput || undefined,
     rekor: rekorInput === "true",
+    rebuild: rebuildInput === "true",
     repository: repoInput || undefined,
     commit: commitInput || undefined,
     registry: getInput("registry").trim() || undefined,
