@@ -25,6 +25,9 @@ verified provenance, `--repo` and `--commit` name it, and the verdict says the s
 "named by you, not certified by provenance". With verified provenance, `--repo` is an
 expectation: a release built from any other repository is `critical`.
 
+A tarball checked from disk with `--tarball` has no provenance, and none is looked up for it,
+so its source is always the one named with `--repo` and `--commit`.
+
 ## Severities
 
 - **critical** — an attack signature on its own.
@@ -45,7 +48,7 @@ expectation: a release built from any other repository is `critical`.
 | `provenance-ref-unusual` | high | The build ref is not a branch or a tag (for example `refs/pull/…`). |
 | `publish-attestation-invalid` | high | The registry's own publish attestation does not verify. |
 | `provenance-unsupported` | medium | Provenance exists but is not GitHub Actions / SLSA v1. |
-| `provenance-missing` | medium | The registry has no attestations for the version. |
+| `provenance-missing` | medium / info | The registry has no attestations for the version. Info for a tarball checked from disk with `--tarball`: provenance is only created when a package is published, so there is nothing to look at yet. |
 | `provenance-signer-outside-repository` | medium | The signing workflow lives in another repository (shared reusable release workflows). |
 | `provenance-runner-self-hosted` | low | Built on a self-hosted runner. |
 | `publish-attestation-missing` | low | Provenance verifies but there is no registry publish attestation. Not reported for staged versions, which get one on approval. |
@@ -83,7 +86,7 @@ Compared field by field against the rebuilt package.json; key order never counts
 | `file-changed` | high | Files whose content differs; a unified diff is attached for text files up to 1 MB. |
 | `binary-added` | high | Added files that are binary and not an image, font or similar asset. |
 | `minified-code-added` | high | Minified code the rebuild did not produce. |
-| `unexpected-path` | high / medium | `.github/`, `.vscode/`, `.idea/`, `.claude/`, `.cursor/`, `CLAUDE.md`-style files, `.git/`, `.yarnrc`, `.yarnrc.yml`, `.husky/`; credential-looking files at any depth: `.env` and `.env.*` (except `.env.example`, `.env.sample`, `.env.template`), `.npmrc`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa` / `id_dsa` / `id_ecdsa` / `id_ed25519` (and `*_sk` variants), `.git-credentials`, `.netrc`, `.ssh/`, `.aws/`, `.docker/config.json`, `.kube/`. Medium when the source produces them too. |
+| `unexpected-path` | high / medium | `.github/`, `.vscode/`, `.idea/`, `.devcontainer/`, `.devcontainer.json`, `.mcp.json`, `.claude/`, `.cursor/`, `.windsurf/`, `.aider/` (`.aider.conf.yml`), `.codex/`, `.gemini/`, `.roo/` (`.roorules`), `.clinerules`, `.continue/`, `.kiro/`, `.amazonq/`, `.junie/`, `CLAUDE.md`-style files, `.git/`, `.yarnrc`, `.yarnrc.yml`, `.husky/`; credential-looking files at any depth: `.env` and `.env.*` (except `.env.example`, `.env.sample`, `.env.template`), `.npmrc`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa` / `id_dsa` / `id_ecdsa` / `id_ed25519` (and `*_sk` variants), `.git-credentials`, `.netrc`, `.ssh/`, `.aws/`, `.docker/config.json`, `.kube/`. Medium when the source produces them too. |
 | `file-missing` | medium | Files a clean build produces that the release lacks. |
 | `native-code-present` | info / medium | Native code identical to the source (info), or present with no rebuild to compare with (medium). |
 | `file-changed-whitespace` | low | Only line endings or trailing whitespace differ. |
